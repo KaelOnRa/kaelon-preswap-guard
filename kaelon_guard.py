@@ -18,7 +18,7 @@ import urllib.request
 from typing import Any
 
 ORIGIN_DEFAULT = "https://a2a.kaeloracle.xyz"
-UA = "kaelon-preswap-guard/1.1.3"
+UA = "kaelon-preswap-guard/1.1.4"
 USDC_RAILS: dict[str, dict[str, Any]] = {
     "eip155:8453": {
         "chain_id": 8453,
@@ -333,6 +333,62 @@ def guard_token_before_swap(
     }
 
 
+def _rpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": int(code), "message": str(message)}}
+
+
+def _mcp_should_reply(msg: dict[str, Any]) -> bool:
+    method = str(msg.get("method") or "")
+    if method.startswith("notifications/"):
+        return False
+    return "id" in msg
+
+
+def run_mcp_stdio(origin: str = ORIGIN_DEFAULT, *, stdin: Any = None, stdout: Any = None) -> int:
+    """Newline-delimited JSON-RPC 2.0 stdio proxy to POST {origin}/mcp.
+
+    Forwards initialize, notifications/*, ping, tools/list, and tools/call.
+    Writes nothing to stdout for JSON-RPC notifications that have no id.
+    """
+    inn = sys.stdin if stdin is None else stdin
+    out = sys.stdout if stdout is None else stdout
+    url = origin.rstrip("/") + "/mcp"
+    for raw_line in inn:
+        line = raw_line.strip() if isinstance(raw_line, str) else str(raw_line).strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            out.write(json.dumps(_rpc_error(None, -32700, "Parse error")) + "\n")
+            out.flush()
+            continue
+        if not isinstance(msg, dict):
+            out.write(json.dumps(_rpc_error(None, -32600, "Invalid Request")) + "\n")
+            out.flush()
+            continue
+        reply = _mcp_should_reply(msg)
+        req_id = msg.get("id") if reply else None
+        try:
+            rpc = _http_json(url, msg)
+        except Exception as exc:  # noqa: BLE001 — keep the stdio loop alive
+            if reply:
+                out.write(json.dumps(_rpc_error(req_id, -32000, f"transport failure: {exc}")) + "\n")
+                out.flush()
+            continue
+        if not reply:
+            continue
+        if not isinstance(rpc, dict) or ("result" not in rpc and "error" not in rpc):
+            out.write(json.dumps(_rpc_error(req_id, -32000, "invalid upstream MCP response")) + "\n")
+            out.flush()
+            continue
+        rpc.setdefault("jsonrpc", "2.0")
+        rpc.setdefault("id", req_id)
+        out.write(json.dumps(rpc, separators=(",", ":")) + "\n")
+        out.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Read-only KaelOn pre-swap token guard")
     ap.add_argument("--token")
@@ -342,7 +398,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--origin", default=ORIGIN_DEFAULT)
     ap.add_argument("--paid", action="store_true", help="optional paid C11 audit; reads KAELON_BUYER_KEY")
     ap.add_argument("--pay-network", default="eip155:8453")
+    ap.add_argument("--mcp-stdio", action="store_true", help="JSON-RPC 2.0 stdio MCP proxy to the remote origin")
     args = ap.parse_args(argv)
+    if args.mcp_stdio:
+        return run_mcp_stdio(origin=args.origin)
     key = os.environ.get("KAELON_BUYER_KEY") if args.paid else None
     if args.paid and not key:
         print("STOP: --paid requires KAELON_BUYER_KEY in the environment", file=sys.stderr)

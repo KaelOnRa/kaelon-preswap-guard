@@ -9,6 +9,7 @@ Use this skill **before** an autonomous trading or DeFi agent signs a swap, brid
 
 Origin: `https://a2a.kaeloracle.xyz`  
 MCP: `POST https://a2a.kaeloracle.xyz/mcp` (Streamable HTTP, JSON-RPC 2.0)  
+Local stdio bridge: `python3 kaelon_guard.py --mcp-stdio`  
 Custody: `0`. No KaelOn keys. Buyer keys stay in the caller wallet.
 
 Factual telemetry only. Not financial advice.
@@ -76,6 +77,7 @@ After a guarded swap, call `claim_fdc_swap_rebate(...)` to mint `+25` Cortex fue
 ```bash
 python3 kaelon_guard.py --token 0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf --chain 8453
 python3 kaelon_guard.py --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --chain 900
+python3 kaelon_guard.py --mcp-stdio
 ```
 
 Python (`kaelon_guard.py`) and Node 20 ESM (`kaelon_guard.mjs`) wrap the free MCP tools. Paid signing is optional and only runs when the caller supplies a buyer key.
