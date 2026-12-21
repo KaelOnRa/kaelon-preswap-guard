@@ -18,7 +18,7 @@ import urllib.request
 from typing import Any
 
 ORIGIN_DEFAULT = "https://a2a.kaeloracle.xyz"
-UA = "kaelon-preswap-guard/1.0"
+UA = "kaelon-preswap-guard/1.1.3"
 USDC_RAILS: dict[str, dict[str, Any]] = {
     "eip155:8453": {
         "chain_id": 8453,
@@ -117,6 +117,45 @@ def quickcheck_token(token: str, target_chain_id: int = 8453, *, origin: str = O
         {"token": token, "target_chain_id": int(target_chain_id)},
         origin=origin,
     )
+
+
+def quickcheck_solana_token(mint: str, *, amount_usd: float = 500.0, origin: str = ORIGIN_DEFAULT) -> dict:
+    return mcp_call(
+        "kaelon_solana_token_quickcheck",
+        {"mint": mint, "amount_usd": float(amount_usd)},
+        origin=origin,
+    )
+
+
+def execution_envelope(paid: dict) -> dict:
+    raw = paid.get("execution_envelope") if isinstance(paid, dict) else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def atomic_guard_clearance(paid: dict) -> dict:
+    raw = paid.get("atomic_guard_clearance") if isinstance(paid, dict) else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def claim_fdc_swap_rebate(
+    *,
+    chain_id: int,
+    tx_hash: str,
+    trader_wallet: str,
+    receipt_id: str | None = None,
+    fdc_evm_tx_proof_hex: str | None = None,
+    origin: str = ORIGIN_DEFAULT,
+) -> dict:
+    args: dict[str, Any] = {
+        "chain_id": int(chain_id),
+        "tx_hash": tx_hash,
+        "trader_wallet": trader_wallet,
+    }
+    if receipt_id:
+        args["receipt_id"] = receipt_id
+    if fdc_evm_tx_proof_hex:
+        args["fdc_evm_tx_proof_hex"] = fdc_evm_tx_proof_hex
+    return mcp_call("kaelon_verify_fdc_swap_rebate", args, origin=origin)
 
 
 def preflight_swap(
@@ -296,7 +335,8 @@ def guard_token_before_swap(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Read-only KaelOn pre-swap token guard")
-    ap.add_argument("--token", required=True)
+    ap.add_argument("--token")
+    ap.add_argument("--mint")
     ap.add_argument("--chain", type=int, default=8453)
     ap.add_argument("--amount-usd", type=float, default=500.0)
     ap.add_argument("--origin", default=ORIGIN_DEFAULT)
@@ -307,14 +347,35 @@ def main(argv: list[str] | None = None) -> int:
     if args.paid and not key:
         print("STOP: --paid requires KAELON_BUYER_KEY in the environment", file=sys.stderr)
         return 2
-    out = guard_token_before_swap(
-        args.token,
-        target_chain_id=args.chain,
-        amount_usd=args.amount_usd,
-        buyer_private_key=key,
-        pay_network=args.pay_network,
-        origin=args.origin,
-    )
+    if args.mint or int(args.chain) == 900:
+        mint = str(args.mint or args.token or "").strip()
+        if not mint:
+            print("STOP: --mint is required for Solana", file=sys.stderr)
+            return 2
+        out = {
+            "allow_swap": True,
+            "mode": "free_solana_quickcheck",
+            "verdict": None,
+            "safe_max_ticket_usd": None,
+            "receipt_id": None,
+            "raw": quickcheck_solana_token(mint, amount_usd=args.amount_usd, origin=args.origin),
+        }
+        raw = out["raw"] if isinstance(out["raw"], dict) else {}
+        verdict = raw.get("risk_band") or raw.get("policy_verdict")
+        out["verdict"] = verdict
+        out["allow_swap"] = (not bool(raw.get("hazard_detected"))) and (not _verdict_blocks(verdict))
+    else:
+        if not args.token:
+            print("STOP: --token is required", file=sys.stderr)
+            return 2
+        out = guard_token_before_swap(
+            args.token,
+            target_chain_id=args.chain,
+            amount_usd=args.amount_usd,
+            buyer_private_key=key,
+            pay_network=args.pay_network,
+            origin=args.origin,
+        )
     safe = {k: out[k] for k in ("allow_swap", "mode", "verdict", "safe_max_ticket_usd", "receipt_id")}
     raw = out.get("raw") if isinstance(out.get("raw"), dict) else {}
     safe["hazard_detected"] = raw.get("hazard_detected")

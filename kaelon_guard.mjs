@@ -21,6 +21,27 @@ export async function quickcheckToken(token, targetChainId = 8453, { origin = OR
   return mcpCall("kaelon_base_token_quickcheck", { token, target_chain_id: Number(targetChainId) }, { origin });
 }
 
+export async function quickcheckSolanaToken(mint, { amountUsd = 500, origin = ORIGIN_DEFAULT } = {}) {
+  return mcpCall("kaelon_solana_token_quickcheck", { mint, amount_usd: Number(amountUsd) }, { origin });
+}
+
+export function executionEnvelope(paid) {
+  return paid && typeof paid.execution_envelope === "object" && paid.execution_envelope ? paid.execution_envelope : {};
+}
+
+export function atomicGuardClearance(paid) {
+  return paid && typeof paid.atomic_guard_clearance === "object" && paid.atomic_guard_clearance ? paid.atomic_guard_clearance : {};
+}
+
+export async function claimFdcSwapRebate(
+  { chainId, txHash, traderWallet, receiptId = null, fdcEvmTxProofHex = null, origin = ORIGIN_DEFAULT } = {},
+) {
+  const args = { chain_id: Number(chainId), tx_hash: txHash, trader_wallet: traderWallet };
+  if (receiptId) args.receipt_id = receiptId;
+  if (fdcEvmTxProofHex) args.fdc_evm_tx_proof_hex = fdcEvmTxProofHex;
+  return mcpCall("kaelon_verify_fdc_swap_rebate", args, { origin });
+}
+
 export async function preflightSwap(
   pairOrToken,
   { targetChainId = 8453, amountUsd = 500, action = "SWAP", origin = ORIGIN_DEFAULT } = {},
