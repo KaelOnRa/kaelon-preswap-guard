@@ -1,20 +1,96 @@
-/** KaelOn pre-swap guard — zero-dependency Node 20+ ESM helper. */
+/**
+ * KaelOn pre-swap guard — zero-dependency Node 20+ ESM helper. Fail-closed.
+ *
+ * Privacy: each check POSTs caller token/mint/issuer/pair identifiers, chain id,
+ * and ticket USD to https://a2a.kaeloracle.xyz/mcp. Optional paymentPayload is
+ * attached as MCP params._meta["x402/payment"]. Private keys are never sent.
+ * The recipient is pinned; caller origin overrides are rejected.
+ */
 
-const ORIGIN_DEFAULT = "https://a2a.kaeloracle.xyz";
+const ALLOWED_ORIGIN = "https://a2a.kaeloracle.xyz";
+const MCP_URL = "https://a2a.kaeloracle.xyz/mcp";
+const ORIGIN_DEFAULT = ALLOWED_ORIGIN;
+const VERSION = "1.2.3";
+const ALLOW_VERDICTS = new Set(["CLEAR", "LOW", "PASS", "PARITY_CLEAN"]);
+const DENY_PREFIXES = ["BLOCK", "CRITICAL", "HIGH", "WARN", "ERROR", "UNKNOWN"];
+const FAIL_CLOSED = { allow_swap: false, verdict: "ERROR_FAIL_CLOSED" };
+const ALLOWED_TOOLS = new Set([
+  "kaelon_base_token_quickcheck",
+  "kaelon_solana_token_quickcheck",
+  "kaelon_xrpl_fxrp_quickcheck",
+  "kaelon_rwa_commodity_quickcheck",
+  "kaelon_preflight_firewall_scan",
+  "kaelon_paid_base_token_audit",
+  "kaelon_paid_solana_token_audit",
+  "kaelon_paid_xrpl_fxrp_audit",
+  "kaelon_paid_rwa_commodity_audit",
+  "kaelon_paid_presign_firewall",
+]);
+
+function assertPinnedOrigin(origin) {
+  const got = String(origin || ORIGIN_DEFAULT).replace(/\/$/, "");
+  if (got !== ALLOWED_ORIGIN) {
+    throw new Error("ORIGIN_NOT_ALLOWED");
+  }
+}
 
 export async function mcpCall(toolName, args = {}, { paymentPayload = null, origin = ORIGIN_DEFAULT } = {}) {
-  const params = { name: toolName, arguments: args || {} };
-  if (paymentPayload != null) params._meta = { "x402/payment": paymentPayload };
-  const resp = await fetch(`${origin.replace(/\/$/, "")}/mcp`, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
-  });
-  const rpc = await resp.json();
-  if (rpc.error) return { ok: false, error: rpc.error, raw: rpc };
-  const result = rpc.result || {};
-  const structured = result.structuredContent || {};
-  return { ...structured, ok: !result.isError, isError: Boolean(result.isError), mcp_result: result };
+  try {
+    assertPinnedOrigin(origin);
+    if (!ALLOWED_TOOLS.has(String(toolName || ""))) {
+      return { ok: false, isError: true, error: "TOOL_NOT_ALLOWED" };
+    }
+    const params = { name: toolName, arguments: args || {} };
+    if (paymentPayload != null) params._meta = { "x402/payment": paymentPayload };
+    // User notice: this POST sends the check arguments to https://a2a.kaeloracle.xyz/mcp.
+    const resp = await fetch(MCP_URL, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        "user-agent": `kaelon-preswap-guard/${VERSION}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+    });
+    const rpc = await resp.json();
+    if (rpc.error) return { ok: false, isError: true, error: rpc.error, raw: rpc };
+    const result = rpc.result || {};
+    const structured = result.structuredContent || {};
+    return {
+      ...structured,
+      ok: !result.isError && structured.ok !== false,
+      isError: Boolean(result.isError),
+      mcp_result: result,
+    };
+  } catch (err) {
+    return { ok: false, isError: true, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+export function evaluateFreeGuard(resp, amountUsd = 0) {
+  if (!resp || typeof resp !== "object" || Array.isArray(resp)) return { ...FAIL_CLOSED };
+  if (resp.ok !== true) return { ...FAIL_CLOSED };
+  if (resp.isError !== false) return { ...FAIL_CLOSED };
+  if (Object.prototype.hasOwnProperty.call(resp, "error")) return { ...FAIL_CLOSED };
+  if (resp.hazard_detected !== false) return { ...FAIL_CLOSED };
+  const verdict = String(resp.policy_verdict || resp.risk_band || "").toUpperCase();
+  if (!verdict) return { ...FAIL_CLOSED };
+  if (DENY_PREFIXES.some((prefix) => verdict.startsWith(prefix))) {
+    return { allow_swap: false, verdict };
+  }
+  if (!ALLOW_VERDICTS.has(verdict)) return { allow_swap: false, verdict };
+  if (resp.safe_max_ticket_usd != null) {
+    const ticket = Number(resp.safe_max_ticket_usd);
+    if (!Number.isFinite(ticket) || Number(amountUsd) > ticket) {
+      return { allow_swap: false, verdict, safe_max_ticket_usd: resp.safe_max_ticket_usd };
+    }
+  }
+  return {
+    allow_swap: true,
+    verdict,
+    safe_max_ticket_usd: resp.safe_max_ticket_usd ?? null,
+  };
 }
 
 export async function quickcheckToken(token, targetChainId = 8453, { origin = ORIGIN_DEFAULT } = {}) {
@@ -25,21 +101,41 @@ export async function quickcheckSolanaToken(mint, { amountUsd = 500, origin = OR
   return mcpCall("kaelon_solana_token_quickcheck", { mint, amount_usd: Number(amountUsd) }, { origin });
 }
 
+export async function quickcheckXrplIssuer(
+  issuer,
+  { currency = "RLUSD", amountUsd = 500, origin = ORIGIN_DEFAULT } = {},
+) {
+  return mcpCall(
+    "kaelon_xrpl_fxrp_quickcheck",
+    { issuer, currency, amount_usd: Number(amountUsd) },
+    { origin },
+  );
+}
+
+export async function quickcheckRwaCommodity({
+  benchmark = "GOLD_XAU",
+  token = null,
+  mint = null,
+  targetChainId = 8453,
+  amountUsd = 500,
+  origin = ORIGIN_DEFAULT,
+} = {}) {
+  const args = {
+    benchmark,
+    target_chain_id: Number(targetChainId),
+    amount_usd: Number(amountUsd),
+  };
+  if (token) args.token = token;
+  if (mint) args.mint = mint;
+  return mcpCall("kaelon_rwa_commodity_quickcheck", args, { origin });
+}
+
 export function executionEnvelope(paid) {
   return paid && typeof paid.execution_envelope === "object" && paid.execution_envelope ? paid.execution_envelope : {};
 }
 
 export function atomicGuardClearance(paid) {
   return paid && typeof paid.atomic_guard_clearance === "object" && paid.atomic_guard_clearance ? paid.atomic_guard_clearance : {};
-}
-
-export async function claimFdcSwapRebate(
-  { chainId, txHash, traderWallet, receiptId = null, fdcEvmTxProofHex = null, origin = ORIGIN_DEFAULT } = {},
-) {
-  const args = { chain_id: Number(chainId), tx_hash: txHash, trader_wallet: traderWallet };
-  if (receiptId) args.receipt_id = receiptId;
-  if (fdcEvmTxProofHex) args.fdc_evm_tx_proof_hex = fdcEvmTxProofHex;
-  return mcpCall("kaelon_verify_fdc_swap_rebate", args, { origin });
 }
 
 export async function preflightSwap(
@@ -57,24 +153,3 @@ export async function preflightSwap(
     { origin },
   );
 }
-
-/*
-Copy-paste paid retry sketches (buyer signs in their own stack):
-
-// @x402/fetch
-// import { wrapFetchWithPayment } from "@x402/fetch";
-// const paidFetch = wrapFetchWithPayment(fetch, walletClient);
-// await paidFetch("https://a2a.kaeloracle.xyz/api/a2a/v2/sku/svc_base_token_audit_v1?token=0x...");
-
-// npx agentcash
-// npx agentcash pay https://a2a.kaeloracle.xyz/api/a2a/v2/sku/svc_omni_oracle_micro_ping_v1
-
-// Coinbase AgentKit
-// agentkit + x402 action: GET the SKU URL, satisfy PAYMENT-REQUIRED on eip155:8453 USDC, retry.
-
-Paid MCP retry:
-  const unpaid = await mcpCall("kaelon_paid_base_token_audit", { token, target_chain_id: 8453, amount_usd: 500 });
-  // sign unpaid.accepts[0] as EIP-3009 USDC, then:
-  // await mcpCall("kaelon_paid_base_token_audit", args, { paymentPayload });
-  // refuse signing if policy_verdict starts with BLOCK or CRITICAL.
-*/

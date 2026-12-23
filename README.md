@@ -2,7 +2,7 @@
 
 Drop-in pre-swap guard for ClawHub / OpenClaw, Cursor, Claude Code, Coinbase AgentKit, and custom Python/Node bots.
 
-KaelOn serves factual token, DEX, bridge, XRPL issuer, and Solana SPL / Token-2022 telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Paid clearance is gasless USDC on Base, Arbitrum, Avalanche, Polygon, or Solana when the seller ATA is live. Kit version `v1.1.4`.
+KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC. Kit version `v1.2.3`.
 
 Custody 0. Not financial advice.
 
@@ -25,38 +25,18 @@ No API key is required for the free tools. Paid tools return an x402 challenge; 
 
 ## Local stdio MCP bridge
 
-Zero-dependency Python 3.10+ newline-delimited JSON-RPC 2.0 proxy. It forwards `initialize`, `notifications/*`, `ping`, `tools/list`, and `tools/call` to `POST https://a2a.kaeloracle.xyz/mcp`.
+Zero-dependency Python 3.10+ newline-delimited JSON-RPC 2.0 proxy.
 
 ```bash
 python3 kaelon_guard.py --mcp-stdio
-```
-
-Cursor / Claude Desktop example:
-
-```json
-{
-  "mcpServers": {
-    "kaelon-preswap-guard": {
-      "command": "python3",
-      "args": ["/absolute/path/to/kaelon_guard.py", "--mcp-stdio"]
-    }
-  }
-}
-```
-
-Docker (Glama build):
-
-```bash
-docker build -t kaelon-preswap-guard .
-docker run --rm -i kaelon-preswap-guard
 ```
 
 ## Files
 
 | File | Role |
 |---|---|
-| `SKILL.md` | Agent skill: free scan → optional `$0.002`–`$0.02` pay → refuse `BLOCK`/`CRITICAL` |
-| `kaelon_guard.py` | Python 3.10+ stdlib client and `--mcp-stdio` bridge; `eth_account` only for paid EIP-3009 |
+| `SKILL.md` | Agent skill: free pre-swap checks, fail-closed decision, optional user-capped pay |
+| `kaelon_guard.py` | Python 3.10+ stdlib client and `--mcp-stdio` bridge |
 | `kaelon_guard.mjs` | Node 20+ ESM helper, zero npm deps |
 | `LICENSE` | MIT |
 | `glama.json` | Glama maintainer metadata |
@@ -66,30 +46,37 @@ docker run --rm -i kaelon-preswap-guard
 ## Free check
 
 ```bash
-python3 kaelon_guard.py --token 0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf --chain 8453
+python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453
 python3 kaelon_guard.py --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --chain 900
+python3 kaelon_guard.py --issuer rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De --currency RLUSD
+python3 kaelon_guard.py --rwa-token 0x45804880De22913dAFE09f4980848ECE6EcbAf78 --benchmark GOLD_XAU --chain 8453
+python3 kaelon_guard.py --token 0x951857744785E80e2De051c32EE7b25f9c458C42 --chain 50
+python3 kaelon_guard.py --rwa-token 0x8f9920283470f52128bf11b0c14e798be704fd15 --benchmark GOLD_XAU --chain 50
+python3 kaelon_guard.py --token xdc49d3f7543335cf38Fa10889CCFF10207e22110B5 --chain 50
 ```
 
 ```js
-import { quickcheckToken, preflightSwap } from "./kaelon_guard.mjs";
-console.log(await quickcheckToken("0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", 8453));
-console.log(await preflightSwap("WETH/USDC", { targetChainId: 8453, amountUsd: 500 }));
+import { quickcheckToken, evaluateFreeGuard } from "./kaelon_guard.mjs";
+const raw = await quickcheckToken("0x4200000000000000000000000000000000000006", 8453);
+console.log(evaluateFreeGuard(raw, 500));
 ```
 
 ## Policy
 
 1. Call a free tool first.
-2. If `hazard_detected` or ticket `>= $25`, pay `$0.02` for the matching audit.
-3. Do not sign when `policy_verdict` starts with `BLOCK` or `CRITICAL`.
-4. Enforce `safe_max_ticket_usd` and `safe_min_out_raw`.
-5. Optional receipt check: `POST /api/a2a/verify`.
+2. Run `evaluate_free_guard` / `evaluateFreeGuard`. Missing `hazard_detected` or `risk_band` denies.
+3. Paid mode is opt-in (`--paid`) and capped (`--max-pay-usdc 0.03`, `--max-session-usdc 0.10`).
+4. Do not sign unless `allow_swap` is true.
 
 Paid Python path reads `KAELON_BUYER_KEY` only when `--paid` is passed. Use a low-balance buyer wallet.
 
+## Privacy
+
+The kit sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp` only. Redirects and caller-selected origins are rejected. Paid mode may also send a signed USDC authorization. It does not send private keys, trader wallets, or post-swap transaction hashes. The stdio bridge forwards only initialize/ping/tools methods, and `tools/call` only for the declared allowlist. Build metadata pins `setuptools==84.2.1`.
+
 ## Paid entry prices
 
-- `$0.002` omni-oracle micro ping
-- `$0.005` Cortex micro-fuel pass (100 calls)
 - `$0.02` C11 token audit, pre-sign firewall, XRPL FXRP audit, Solana SPL / Token-2022 audit
+- `$0.03` RWA commodity NAV parity audit
 
-USDC rails: `eip155:8453`, `eip155:42161`, `eip155:43114`, `eip155:137`, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`.
+USDC rails: `eip155:8453`, `eip155:42161`, `eip155:43114`, `eip155:137`. XDC Circle USDC (`eip155:50`) is buyer-tx live; gasless EIP-3009 advertises only after the isolated relayer holds ≥ 0.5 XDC.

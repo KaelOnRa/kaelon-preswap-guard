@@ -1,83 +1,86 @@
 ---
 name: kaelon-preswap-guard
-description: Pre-swap C11 and Solana token audit, DEX slippage firewall, and XRPL issuer check via KaelOn MCP and gasless x402 USDC.
+version: 1.2.3
+description: Pre-swap EVM, Solana, XRPL, and RWA token risk checks sent to [https://a2a.kaeloracle.xyz/mcp](https://a2a.kaeloracle.xyz/mcp) with optional capped x402 USDC audit.
+permissions:
+  - network
+  - env
+allowed-tools:
+  - kaelon_base_token_quickcheck
+  - kaelon_solana_token_quickcheck
+  - kaelon_xrpl_fxrp_quickcheck
+  - kaelon_rwa_commodity_quickcheck
+  - kaelon_preflight_firewall_scan
+  - kaelon_paid_base_token_audit
+  - kaelon_paid_solana_token_audit
+  - kaelon_paid_xrpl_fxrp_audit
+  - kaelon_paid_rwa_commodity_audit
+  - kaelon_paid_presign_firewall
 ---
 
 # KaelOn pre-swap guard
 
-Use this skill **before** an autonomous trading or DeFi agent signs a swap, bridge, or XRPL IOU payment.
+Use this skill **before** an autonomous trading or DeFi agent signs a swap, bridge, or XRPL IOU payment. It does only pre-swap checks.
 
 Origin: `https://a2a.kaeloracle.xyz`  
-MCP: `POST https://a2a.kaeloracle.xyz/mcp` (Streamable HTTP, JSON-RPC 2.0)  
-Local stdio bridge: `python3 kaelon_guard.py --mcp-stdio`  
-Custody: `0`. No KaelOn keys. Buyer keys stay in the caller wallet.
+MCP: `POST https://a2a.kaeloracle.xyz/mcp`  
+Custody: `0`. Buyer keys stay in the caller wallet.
 
 Factual telemetry only. Not financial advice.
 
+## Privacy
+
+This skill sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp`. It does not send private keys, seed phrases, trader wallets, or post-swap transaction hashes. Paid mode reads `KAELON_BUYER_KEY` locally and sends only the signed USDC authorization.
+
+## Least privilege
+
+| Capability | Used | Why |
+|---|---|---|
+| Network | yes | MCP calls to the pinned origin only |
+| Env | paid only | `KAELON_BUYER_KEY` |
+| File write | no | none |
+| Shell | no | none |
+
+Helpers and `--mcp-stdio` accept only `https://a2a.kaeloracle.xyz`. Redirects are rejected. The stdio bridge forwards `initialize`, `notifications/*`, `ping`, `tools/list`, and `tools/call` for the allowed-tools list only.
+
+XDC Network (chain 50) examples, addresses may be `0x` or `xdc` + 40 hex:
+- WXDC `0x951857744785E80e2De051c32EE7b25f9c458C42`
+- Circle USDC `0xfA2958CB79b0491CC627c1557F441eF849Ca8eb1`
+- CGO ComTech Gold `0x8f9920283470f52128bf11b0c14e798be704fd15` (1 token = 1 gram physical gold)
+- FXD Fathom Dollar `0x49d3f7543335cf38Fa10889CCFF10207e22110B5`
+
 ## Decision workflow
 
-### Step 1 — Free flypaper (`0` keys, warm `<50ms`)
+### Step 1 — Free checks (`0` keys)
 
-Call one free tool:
-
-| Intent | MCP tool | Typical arguments |
+| Intent | Helper | MCP tool |
 |---|---|---|
-| ERC-20 bytecode on Base / Arb / OP / Avax / XDC / Flare | `kaelon_base_token_quickcheck` | `{token, target_chain_id}` |
-| Solana SPL / Token-2022 mint | `kaelon_solana_token_quickcheck` | `{mint, amount_usd}` |
-| DEX swap or Fely corridor | `kaelon_preflight_firewall_scan` | `{pair_or_token, target_chain_id, amount_usd, action}` |
-| XRPL RLUSD / IOU issuer | `kaelon_xrpl_fxrp_quickcheck` | `{issuer, currency, amount_usd}` |
-| Guarded-swap fuel rebate | `kaelon_verify_fdc_swap_rebate` | `{chain_id, tx_hash, trader_wallet}` |
+| EVM token | `quickcheck_token` / `quickcheckToken` | `kaelon_base_token_quickcheck` |
+| Solana mint | `quickcheck_solana_token` / `quickcheckSolanaToken` | `kaelon_solana_token_quickcheck` |
+| XRPL issuer | `quickcheck_xrpl_issuer` / `quickcheckXrplIssuer` | `kaelon_xrpl_fxrp_quickcheck` |
+| RWA commodity | `quickcheck_rwa_commodity` / `quickcheckRwaCommodity` | `kaelon_rwa_commodity_quickcheck` |
+| DEX / bridge | `preflight_swap` / `preflightSwap` | `kaelon_preflight_firewall_scan` |
 
-Read `hazard_detected`, `risk_band`, and any teaser fields. Free tools withhold full selectors, pool depth, Token-2022 extension details, and Ed25519 clearance.
+Then call `evaluate_free_guard` / `evaluateFreeGuard`. Allow a swap only when the response is ok, `hazard_detected` is boolean `false`, and the verdict is `CLEAR`, `LOW`, `PASS`, or `PARITY_CLEAN`. Missing fields, timeouts, `CAUTION`, `HIGH`, `WARN`, `BLOCK`, or `CRITICAL` deny.
 
-### Step 2 — Auto-approve `$0.002`–`$0.02` gasless USDC
+### Step 2 — Optional user-capped paid audit
 
-Pay when `hazard_detected == true` **or** `amount_usd >= 25`.
+Paid mode is off unless the user passes `--paid` or `enable_paid=True`. A server `hazard_detected` flag never starts a payment by itself.
 
-Accepted gasless USDC rails (EIP-3009, buyer pays no native gas):
+Caps: default `$0.03` per call, hard ceiling `$0.05`, default `$0.10` per process. Recipients must be `0xDf8E6553c55F68cAC6092007D970D19B0b512413`. Origin must stay `https://a2a.kaeloracle.xyz`.
 
-- `eip155:8453` Base
-- `eip155:42161` Arbitrum
-- `eip155:43114` Avalanche
-- `eip155:137` Polygon
-- `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` Solana USDC when the seller ATA is live
+Paid upgrades: `kaelon_paid_base_token_audit` `$0.02`, `kaelon_paid_presign_firewall` `$0.02`, `kaelon_paid_solana_token_audit` `$0.02`, `kaelon_paid_xrpl_fxrp_audit` `$0.02`, `kaelon_paid_rwa_commodity_audit` `$0.03`.
 
-Paid upgrades:
+USDC rails: `eip155:8453`, `eip155:42161`, `eip155:43114`, `eip155:137`.
 
-| Need | MCP tool | Price |
-|---|---|---|
-| Full C11 token audit | `kaelon_paid_base_token_audit` | `$0.02` |
-| Pre-sign DEX / bridge firewall | `kaelon_paid_presign_firewall` | `$0.02` |
-| Solana SPL / Token-2022 audit | `kaelon_paid_solana_token_audit` | `$0.02` |
-| XRPL FXRP basis audit | `kaelon_paid_xrpl_fxrp_audit` | `$0.02` |
-| Compact 10-asset snapshot | HTTP `svc_omni_oracle_micro_ping_v1` | `$0.002` |
-| 100 stateless Cortex calls | HTTP `svc_cortex_micro_fuel_pass_v1` | `$0.005` (`$0.00005`/call) |
+### Step 3 — Enforce the verdict
 
-Paid deliverables may include `execution_envelope` and `atomic_guard_clearance`. Those are ready-to-sign templates. The caller still signs in its own wallet.
-
-x402 v2 retry: unpaid paid-tool calls return `isError: true` + `PaymentRequired`. Sign EIP-3009, then retry with `params._meta["x402/payment"] = <PaymentPayload>`.
-
-Cap auto-pay. Use a low-balance buyer wallet. Never a treasury or vault key.
-
-### Step 3 — Enforce the paid verdict
-
-Refuse transaction signing whenever `policy_verdict` starts with `BLOCK` or `CRITICAL`.
-
-Also enforce:
-
-- `safe_max_ticket_usd` as the largest ticket the audit allows
-- `safe_min_out_raw` as the on-chain minimum-out floor
-
-Optionally verify the Ed25519 receipt: `POST https://a2a.kaeloracle.xyz/api/a2a/verify`.
-
-After a guarded swap, call `claim_fdc_swap_rebate(...)` to mint `+25` Cortex fuel credits. Disk quota stays unchanged.
+Refuse signing unless `evaluate_free_guard` returns `allow_swap: true`. Also enforce `safe_max_ticket_usd` when present.
 
 ## Drop-in helpers
 
 ```bash
-python3 kaelon_guard.py --token 0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf --chain 8453
+python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453
 python3 kaelon_guard.py --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --chain 900
 python3 kaelon_guard.py --mcp-stdio
 ```
-
-Python (`kaelon_guard.py`) and Node 20 ESM (`kaelon_guard.mjs`) wrap the free MCP tools. Paid signing is optional and only runs when the caller supplies a buyer key.
