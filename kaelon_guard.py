@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""KaelOn pre-swap guard — stdlib MCP client with optional EIP-3009 USDC pay.
+"""KaelOn pre-swap guard -- stdlib MCP client with optional EIP-3009 USDC pay.
 
 Python 3.10+. Free tools need only urllib. Paid signing needs optional eth_account.
 Never logs or stores private keys. Decisions are fail-closed.
@@ -7,8 +7,10 @@ Never logs or stores private keys. Decisions are fail-closed.
 Privacy: each check POSTs caller token/mint/issuer/pair identifiers, chain id, and
 ticket USD to https://a2a.kaeloracle.xyz/mcp. Optional paid retries also send a
 signed USDC authorization, or Authorization: Bearer from KAELON_API_KEY / --api-key
-on paid calls only. Private keys and prepaid API keys stay local. The recipient is
-pinned; caller-selected origins and redirects are rejected.
+on paid calls only. Private keys stay local. Prepaid API keys are read locally and
+transmitted over HTTPS as Authorization: Bearer to the pinned MCP endpoint for paid
+authentication. The recipient is pinned; caller-selected origins and redirects are
+rejected.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ ALLOWED_ORIGIN = "https://a2a.kaeloracle.xyz"
 MCP_URL = "https://a2a.kaeloracle.xyz/mcp"
 ORIGIN_DEFAULT = ALLOWED_ORIGIN
 ALLOWED_EVM_TREASURY = "0xDf8E6553c55F68cAC6092007D970D19B0b512413"
-UA = "kaelon-preswap-guard/1.2.4"
+UA = "kaelon-preswap-guard/1.2.5"
 API_KEY_RE = re.compile(r"^kael_live_[0-9a-fA-F]{32,64}$")
 PAID_MCP_TOOLS = frozenset(name for name in (
     "kaelon_paid_base_token_audit",
@@ -37,6 +39,13 @@ PAID_MCP_TOOLS = frozenset(name for name in (
     "kaelon_paid_rwa_commodity_audit",
     "kaelon_paid_presign_firewall",
 ))
+PAID_TOOL_PRICE_U6 = {
+    "kaelon_paid_base_token_audit": 20_000,
+    "kaelon_paid_solana_token_audit": 20_000,
+    "kaelon_paid_xrpl_fxrp_audit": 20_000,
+    "kaelon_paid_presign_firewall": 20_000,
+    "kaelon_paid_rwa_commodity_audit": 30_000,
+}
 _API_KEY_OVERRIDE: str | None = None
 _ACTIVE_BEARER: str | None = None
 ALLOWED_MCP_TOOLS = frozenset(
@@ -164,6 +173,27 @@ def _is_paid_tool(tool_name: str) -> bool:
     return str(tool_name) in PAID_MCP_TOOLS
 
 
+def _reserve_prepaid_spend(
+    tool_name: str,
+    *,
+    max_amount_u6: int = DEFAULT_MAX_AMOUNT_U6,
+    max_session_u6: int = DEFAULT_MAX_SESSION_U6,
+) -> int:
+    """Fail closed if a prepaid paid call would exceed caller per-call or session caps."""
+    global _SESSION_SPENT_U6
+    amount = int(PAID_TOOL_PRICE_U6.get(str(tool_name), DEFAULT_MAX_AMOUNT_U6))
+    cap = int(max_amount_u6)
+    session_cap = int(max_session_u6)
+    if cap <= 0 or cap > HARD_MAX_AMOUNT_U6:
+        raise ValueError("PRICE_EXCEEDS_MAX_CAP")
+    if amount <= 0 or amount > cap:
+        raise ValueError("PRICE_EXCEEDS_MAX_CAP")
+    if _SESSION_SPENT_U6 + amount > session_cap:
+        raise ValueError("SESSION_SPEND_EXCEEDS_CAP")
+    _SESSION_SPENT_U6 += amount
+    return amount
+
+
 def _http_json(url: str, body: dict[str, Any], timeout: float = 20.0) -> dict[str, Any]:
     """POST JSON only to the pinned MCP URL. Redirects are rejected."""
     _assert_mcp_url(url)
@@ -198,6 +228,8 @@ def mcp_call(
     payment_payload: dict | str | None = None,
     origin: str = ORIGIN_DEFAULT,
     api_key: str | None = None,
+    max_amount_u6: int = DEFAULT_MAX_AMOUNT_U6,
+    max_session_u6: int = DEFAULT_MAX_SESSION_U6,
 ) -> dict:
     """Call a KaelOn MCP tool. Paid tools need payment_payload on retry, or a prepaid Bearer key.
 
@@ -214,6 +246,12 @@ def mcp_call(
         if payment_payload is not None:
             params["_meta"] = {"x402/payment": payment_payload}
         bearer = resolve_api_key(api_key) if _is_paid_tool(tool_name) else None
+        if bearer:
+            _reserve_prepaid_spend(
+                tool_name,
+                max_amount_u6=max_amount_u6,
+                max_session_u6=max_session_u6,
+            )
         prev = _ACTIVE_BEARER
         _ACTIVE_BEARER = bearer
         try:
@@ -223,7 +261,7 @@ def mcp_call(
             )
         finally:
             _ACTIVE_BEARER = prev
-    except Exception as exc:  # noqa: BLE001 — fail closed, never raise into allow_swap
+    except Exception as exc:  # noqa: BLE001 -- fail closed, never raise into allow_swap
         return {"ok": False, "isError": True, "error": str(exc)}
     if rpc.get("error"):
         return {"ok": False, "isError": True, "error": rpc.get("error"), "raw": rpc}
@@ -510,7 +548,14 @@ def guard_token_before_swap(
         "amount_usd": float(amount_usd),
     }
     if prepaid:
-        paid = mcp_call("kaelon_paid_base_token_audit", args, origin=origin, api_key=prepaid)
+        paid = mcp_call(
+            "kaelon_paid_base_token_audit",
+            args,
+            origin=origin,
+            api_key=prepaid,
+            max_amount_u6=max_amount_u6,
+            max_session_u6=max_session_u6,
+        )
         paid_decision = evaluate_free_guard(paid, amount_usd=amount_usd)
         receipt = None
         meta = ((paid.get("mcp_result") or {}).get("_meta") or {}) if isinstance(paid.get("mcp_result"), dict) else {}
@@ -547,7 +592,7 @@ def guard_token_before_swap(
             origin=origin,
             allow_custom_origin=allow_custom_origin,
         )
-    except Exception as exc:  # noqa: BLE001 — fail closed on any pay/sign error
+    except Exception as exc:  # noqa: BLE001 -- fail closed on any pay/sign error
         return {
             "allow_swap": False,
             "mode": "paid_c11",
@@ -666,8 +711,11 @@ def run_mcp_stdio(origin: str = ORIGIN_DEFAULT, *, stdin: Any = None, stdout: An
         prev_bearer = _ACTIVE_BEARER
         _ACTIVE_BEARER = prepaid if paid_forward else None
         try:
+            if paid_forward and prepaid:
+                params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+                _reserve_prepaid_spend(str(params.get("name") or ""))
             rpc = _http_json(MCP_URL, msg)
-        except Exception as exc:  # noqa: BLE001 — keep the stdio loop alive
+        except Exception as exc:  # noqa: BLE001 -- keep the stdio loop alive
             if reply:
                 out.write(json.dumps(_rpc_error(req_id, -32000, f"transport failure: {exc}")) + "\n")
                 out.flush()

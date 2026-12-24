@@ -1,18 +1,18 @@
 /**
- * KaelOn pre-swap guard — zero-dependency Node 20+ ESM helper. Fail-closed.
+ * KaelOn pre-swap guard -- zero-dependency Node 20+ ESM helper. Fail-closed.
  *
  * Privacy: each check POSTs caller token/mint/issuer/pair identifiers, chain id,
  * and ticket USD to https://a2a.kaeloracle.xyz/mcp. Optional paymentPayload is
  * attached as MCP params._meta["x402/payment"]. Paid tools may also send
  * Authorization: Bearer from KAELON_API_KEY. Free tools omit it. Private keys
- * and prepaid API keys are never sent except as that Bearer header.
- * The recipient is pinned; caller origin overrides are rejected.
+ * stay local. Prepaid API keys are transmitted over HTTPS as that Bearer header
+ * on paid calls only. The recipient is pinned; caller origin overrides are rejected.
  */
 
 const ALLOWED_ORIGIN = "https://a2a.kaeloracle.xyz";
 const MCP_URL = "https://a2a.kaeloracle.xyz/mcp";
 const ORIGIN_DEFAULT = ALLOWED_ORIGIN;
-const VERSION = "1.2.4";
+const VERSION = "1.2.5";
 const API_KEY_RE = /^kael_live_[0-9a-fA-F]{32,64}$/;
 const ALLOW_VERDICTS = new Set(["CLEAR", "LOW", "PASS", "PARITY_CLEAN"]);
 const DENY_PREFIXES = ["BLOCK", "CRITICAL", "HIGH", "WARN", "ERROR", "UNKNOWN"];
