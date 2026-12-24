@@ -6,8 +6,9 @@ Never logs or stores private keys. Decisions are fail-closed.
 
 Privacy: each check POSTs caller token/mint/issuer/pair identifiers, chain id, and
 ticket USD to https://a2a.kaeloracle.xyz/mcp. Optional paid retries also send a
-signed USDC authorization. Private keys stay local. The recipient is pinned;
-caller-selected origins and redirects are rejected.
+signed USDC authorization, or Authorization: Bearer from KAELON_API_KEY / --api-key
+on paid calls only. Private keys and prepaid API keys stay local. The recipient is
+pinned; caller-selected origins and redirects are rejected.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -26,7 +28,17 @@ ALLOWED_ORIGIN = "https://a2a.kaeloracle.xyz"
 MCP_URL = "https://a2a.kaeloracle.xyz/mcp"
 ORIGIN_DEFAULT = ALLOWED_ORIGIN
 ALLOWED_EVM_TREASURY = "0xDf8E6553c55F68cAC6092007D970D19B0b512413"
-UA = "kaelon-preswap-guard/1.2.3"
+UA = "kaelon-preswap-guard/1.2.4"
+API_KEY_RE = re.compile(r"^kael_live_[0-9a-fA-F]{32,64}$")
+PAID_MCP_TOOLS = frozenset(name for name in (
+    "kaelon_paid_base_token_audit",
+    "kaelon_paid_solana_token_audit",
+    "kaelon_paid_xrpl_fxrp_audit",
+    "kaelon_paid_rwa_commodity_audit",
+    "kaelon_paid_presign_firewall",
+))
+_API_KEY_OVERRIDE: str | None = None
+_ACTIVE_BEARER: str | None = None
 ALLOWED_MCP_TOOLS = frozenset(
     {
         "kaelon_base_token_quickcheck",
@@ -133,13 +145,35 @@ def _assert_mcp_url(url: str) -> None:
         raise ValueError("ORIGIN_NOT_ALLOWED")
 
 
+def resolve_api_key(explicit: str | None = None) -> str | None:
+    """Return a lowercase prepaid Bearer token, or None. Never log the raw key."""
+    raw = explicit
+    if raw is None:
+        raw = _API_KEY_OVERRIDE
+    if raw is None:
+        raw = os.environ.get("KAELON_API_KEY")
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if not API_KEY_RE.fullmatch(text):
+        raise ValueError("KAELON_API_KEY_INVALID")
+    return text.lower()
+
+
+def _is_paid_tool(tool_name: str) -> bool:
+    return str(tool_name) in PAID_MCP_TOOLS
+
+
 def _http_json(url: str, body: dict[str, Any], timeout: float = 20.0) -> dict[str, Any]:
     """POST JSON only to the pinned MCP URL. Redirects are rejected."""
     _assert_mcp_url(url)
+    headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA}
+    if _ACTIVE_BEARER:
+        headers["Authorization"] = f"Bearer {_ACTIVE_BEARER}"
     req = urllib.request.Request(
         MCP_URL,
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA},
+        headers=headers,
         method="POST",
     )
     try:
@@ -163,12 +197,15 @@ def mcp_call(
     *,
     payment_payload: dict | str | None = None,
     origin: str = ORIGIN_DEFAULT,
+    api_key: str | None = None,
 ) -> dict:
-    """Call a KaelOn MCP tool. Paid tools need payment_payload on retry.
+    """Call a KaelOn MCP tool. Paid tools need payment_payload on retry, or a prepaid Bearer key.
 
     User notice: this sends the tool arguments to https://a2a.kaeloracle.xyz/mcp.
     Optional payment_payload is attached as params._meta["x402/payment"].
+    Paid tools may also send Authorization: Bearer from KAELON_API_KEY. Free tools omit it.
     """
+    global _ACTIVE_BEARER
     try:
         _assert_allowed_origin(origin)
         if str(tool_name) not in ALLOWED_MCP_TOOLS:
@@ -176,10 +213,16 @@ def mcp_call(
         params: dict[str, Any] = {"name": tool_name, "arguments": dict(arguments or {})}
         if payment_payload is not None:
             params["_meta"] = {"x402/payment": payment_payload}
-        rpc = _http_json(
-            MCP_URL,
-            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
-        )
+        bearer = resolve_api_key(api_key) if _is_paid_tool(tool_name) else None
+        prev = _ACTIVE_BEARER
+        _ACTIVE_BEARER = bearer
+        try:
+            rpc = _http_json(
+                MCP_URL,
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+            )
+        finally:
+            _ACTIVE_BEARER = prev
     except Exception as exc:  # noqa: BLE001 — fail closed, never raise into allow_swap
         return {"ok": False, "isError": True, "error": str(exc)}
     if rpc.get("error"):
@@ -436,6 +479,7 @@ def guard_token_before_swap(
     max_amount_u6: int = DEFAULT_MAX_AMOUNT_U6,
     max_session_u6: int = DEFAULT_MAX_SESSION_U6,
     allow_custom_origin: bool = False,
+    api_key: str | None = None,
 ) -> dict:
     """Free quickcheck, optional user-capped paid C11 audit, then fail-closed allow/deny."""
     free = quickcheck_token(token, target_chain_id, origin=origin)
@@ -449,6 +493,39 @@ def guard_token_before_swap(
             "receipt_id": None,
             "raw": free,
         }
+    try:
+        prepaid = resolve_api_key(api_key)
+    except ValueError:
+        return {
+            "allow_swap": False,
+            "mode": "paid_c11",
+            "verdict": "ERROR_FAIL_CLOSED",
+            "safe_max_ticket_usd": None,
+            "receipt_id": None,
+            "raw": free,
+        }
+    args = {
+        "token": token,
+        "target_chain_id": int(target_chain_id),
+        "amount_usd": float(amount_usd),
+    }
+    if prepaid:
+        paid = mcp_call("kaelon_paid_base_token_audit", args, origin=origin, api_key=prepaid)
+        paid_decision = evaluate_free_guard(paid, amount_usd=amount_usd)
+        receipt = None
+        meta = ((paid.get("mcp_result") or {}).get("_meta") or {}) if isinstance(paid.get("mcp_result"), dict) else {}
+        pay_resp = meta.get("x402/payment-response") if isinstance(meta, dict) else None
+        if isinstance(pay_resp, dict):
+            receipt = pay_resp.get("receiptId") or pay_resp.get("receipt_id")
+        receipt = receipt or paid.get("receipt_id")
+        return {
+            "allow_swap": bool(paid_decision.get("allow_swap")),
+            "mode": "paid_c11_prepaid",
+            "verdict": paid_decision.get("verdict"),
+            "safe_max_ticket_usd": paid_decision.get("safe_max_ticket_usd", paid.get("safe_max_ticket_usd")),
+            "receipt_id": receipt,
+            "raw": paid,
+        }
     if not buyer_private_key:
         return {
             "allow_swap": False,
@@ -459,11 +536,6 @@ def guard_token_before_swap(
             "raw": free,
         }
 
-    args = {
-        "token": token,
-        "target_chain_id": int(target_chain_id),
-        "amount_usd": float(amount_usd),
-    }
     unpaid = mcp_call("kaelon_paid_base_token_audit", args, origin=origin)
     try:
         accept = _pick_accept(unpaid, pay_network)
@@ -543,15 +615,23 @@ def _filter_tools_list(rpc: dict[str, Any]) -> dict[str, Any]:
     return filtered
 
 
-def run_mcp_stdio(origin: str = ORIGIN_DEFAULT, *, stdin: Any = None, stdout: Any = None) -> int:
+def run_mcp_stdio(origin: str = ORIGIN_DEFAULT, *, stdin: Any = None, stdout: Any = None, api_key: str | None = None) -> int:
     """Newline-delimited JSON-RPC 2.0 stdio proxy to the pinned KaelOn MCP URL.
 
     Forwards initialize, notifications/*, ping, tools/list, and allowlisted tools/call.
     Writes nothing to stdout for JSON-RPC notifications that have no id.
     """
+    global _ACTIVE_BEARER
     _assert_allowed_origin(origin)
     inn = sys.stdin if stdin is None else stdin
     out = sys.stdout if stdout is None else stdout
+    try:
+        prepaid = resolve_api_key(api_key)
+    except ValueError:
+        prepaid = None
+        prepaid_invalid = True
+    else:
+        prepaid_invalid = False
     for raw_line in inn:
         line = raw_line.strip() if isinstance(raw_line, str) else str(raw_line).strip()
         if not line:
@@ -574,6 +654,17 @@ def run_mcp_stdio(origin: str = ORIGIN_DEFAULT, *, stdin: Any = None, stdout: An
                 out.write(json.dumps(_rpc_error(req_id, -32601, blocked)) + "\n")
                 out.flush()
             continue
+        paid_forward = False
+        if str(msg.get("method") or "") == "tools/call":
+            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            paid_forward = _is_paid_tool(str(params.get("name") or ""))
+        if paid_forward and prepaid_invalid:
+            if reply:
+                out.write(json.dumps(_rpc_error(req_id, -32000, "KAELON_API_KEY_INVALID")) + "\n")
+                out.flush()
+            continue
+        prev_bearer = _ACTIVE_BEARER
+        _ACTIVE_BEARER = prepaid if paid_forward else None
         try:
             rpc = _http_json(MCP_URL, msg)
         except Exception as exc:  # noqa: BLE001 — keep the stdio loop alive
@@ -581,6 +672,8 @@ def run_mcp_stdio(origin: str = ORIGIN_DEFAULT, *, stdin: Any = None, stdout: An
                 out.write(json.dumps(_rpc_error(req_id, -32000, f"transport failure: {exc}")) + "\n")
                 out.flush()
             continue
+        finally:
+            _ACTIVE_BEARER = prev_bearer
         if not reply:
             continue
         if not isinstance(rpc, dict) or ("result" not in rpc and "error" not in rpc):
@@ -617,23 +710,39 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--chain", type=int, default=8453)
     ap.add_argument("--amount-usd", type=float, default=500.0)
     ap.add_argument("--origin", default=ORIGIN_DEFAULT)
-    ap.add_argument("--paid", action="store_true", help="optional paid C11 audit; reads KAELON_BUYER_KEY")
+    ap.add_argument("--paid", action="store_true", help="optional paid C11 audit; reads KAELON_API_KEY or KAELON_BUYER_KEY")
+    ap.add_argument("--api-key", default=None, help="prepaid Bearer key; prefer KAELON_API_KEY in the environment")
     ap.add_argument("--pay-network", default="eip155:8453")
     ap.add_argument("--max-pay-usdc", type=float, default=0.03)
     ap.add_argument("--max-session-usdc", type=float, default=0.10)
     ap.add_argument("--mcp-stdio", action="store_true", help="JSON-RPC 2.0 stdio MCP proxy to the pinned origin")
     args = ap.parse_args(argv)
+    global _API_KEY_OVERRIDE
     try:
         _assert_allowed_origin(args.origin)
     except ValueError:
         print("STOP: origin must stay https://a2a.kaeloracle.xyz", file=sys.stderr)
         return 2
+    if args.api_key:
+        try:
+            _API_KEY_OVERRIDE = resolve_api_key(args.api_key)
+        except ValueError:
+            print("STOP: --api-key must match kael_live_ plus 32-64 hex characters", file=sys.stderr)
+            return 2
     if args.mcp_stdio:
-        return run_mcp_stdio(origin=args.origin)
-    key = os.environ.get("KAELON_BUYER_KEY") if args.paid else None
-    if args.paid and not key:
-        print("STOP: --paid requires KAELON_BUYER_KEY in the environment", file=sys.stderr)
-        return 2
+        return run_mcp_stdio(origin=args.origin, api_key=_API_KEY_OVERRIDE)
+    prepaid = None
+    key = None
+    if args.paid:
+        try:
+            prepaid = resolve_api_key()
+        except ValueError:
+            print("STOP: KAELON_API_KEY must match kael_live_ plus 32-64 hex characters", file=sys.stderr)
+            return 2
+        key = os.environ.get("KAELON_BUYER_KEY")
+        if not prepaid and not key:
+            print("STOP: --paid requires KAELON_API_KEY or KAELON_BUYER_KEY in the environment", file=sys.stderr)
+            return 2
     max_amount_u6 = _usd_to_u6(args.max_pay_usdc)
     max_session_u6 = _usd_to_u6(args.max_session_usdc)
     if args.issuer:
@@ -720,6 +829,7 @@ def main(argv: list[str] | None = None) -> int:
         max_amount_u6=max_amount_u6,
         max_session_u6=max_session_u6,
         allow_custom_origin=False,
+        api_key=prepaid,
     )
     _print_decision(out, args.chain)
     return 0 if out.get("mode") else 1

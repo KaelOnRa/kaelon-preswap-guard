@@ -2,7 +2,7 @@
 
 Drop-in pre-swap guard for ClawHub / OpenClaw, Cursor, Claude Code, Coinbase AgentKit, and custom Python/Node bots.
 
-KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC. Kit version `v1.2.3`.
+KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC, or prepaid Bearer credits from `KAELON_API_KEY`. Kit version `v1.2.4`.
 
 Custody 0. Not financial advice.
 
@@ -21,7 +21,7 @@ Point any Streamable-HTTP MCP client at:
 https://a2a.kaeloracle.xyz/mcp
 ```
 
-No API key is required for the free tools. Paid tools return an x402 challenge; retry with `params._meta["x402/payment"]`.
+No API key is required for the free tools. Paid tools return an x402 challenge; retry with `params._meta["x402/payment"]`, or send `Authorization: Bearer kael_live_…` from a prepaid pass bought at `https://a2a.kaeloracle.xyz/pass` (`$1 / $5 / $19 / $49` USDC).
 
 ## Local stdio MCP bridge
 
@@ -68,11 +68,11 @@ console.log(evaluateFreeGuard(raw, 500));
 3. Paid mode is opt-in (`--paid`) and capped (`--max-pay-usdc 0.03`, `--max-session-usdc 0.10`).
 4. Do not sign unless `allow_swap` is true.
 
-Paid Python path reads `KAELON_BUYER_KEY` only when `--paid` is passed. Use a low-balance buyer wallet.
+Paid Python path prefers `KAELON_API_KEY` / `--api-key` (`kael_live_` + 32–64 hex) when `--paid` is passed, and falls back to `KAELON_BUYER_KEY` for capped x402 USDC. Free checks omit `Authorization`. Use a low-balance buyer wallet if you choose the x402 path. Buy prepaid passes at `https://a2a.kaeloracle.xyz/pass`.
 
 ## Privacy
 
-The kit sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp` only. Redirects and caller-selected origins are rejected. Paid mode may also send a signed USDC authorization. It does not send private keys, trader wallets, or post-swap transaction hashes. The stdio bridge forwards only initialize/ping/tools methods, and `tools/call` only for the declared allowlist. Build metadata pins `setuptools==84.2.1`.
+The kit sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp` only. Redirects and caller-selected origins are rejected. Paid mode may also send a signed USDC authorization or `Authorization: Bearer` from `KAELON_API_KEY`. Free quickchecks omit that header. It does not send private keys, trader wallets, or post-swap transaction hashes. The stdio bridge forwards only initialize/ping/tools methods, and `tools/call` only for the declared allowlist. Paid stdio forwards attach the prepaid Bearer when `KAELON_API_KEY` is set. Build metadata pins `setuptools==84.2.1`.
 
 ## Paid entry prices
 

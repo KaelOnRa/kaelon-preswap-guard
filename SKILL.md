@@ -1,6 +1,6 @@
 ---
 name: kaelon-preswap-guard
-version: 1.2.3
+version: 1.2.4
 description: Pre-swap EVM, Solana, XRPL, and RWA token risk checks sent to [https://a2a.kaeloracle.xyz/mcp](https://a2a.kaeloracle.xyz/mcp) with optional capped x402 USDC audit.
 permissions:
   - network
@@ -30,14 +30,14 @@ Factual telemetry only. Not financial advice.
 
 ## Privacy
 
-This skill sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp`. It does not send private keys, seed phrases, trader wallets, or post-swap transaction hashes. Paid mode reads `KAELON_BUYER_KEY` locally and sends only the signed USDC authorization.
+This skill sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp`. It does not send private keys, seed phrases, trader wallets, or post-swap transaction hashes. Paid mode may read `KAELON_API_KEY` and send `Authorization: Bearer` on paid MCP calls only, or read `KAELON_BUYER_KEY` locally and send only the signed USDC authorization. Free quickchecks omit `Authorization`.
 
 ## Least privilege
 
 | Capability | Used | Why |
 |---|---|---|
 | Network | yes | MCP calls to the pinned origin only |
-| Env | paid only | `KAELON_BUYER_KEY` |
+| Env | paid only | `KAELON_API_KEY` or `KAELON_BUYER_KEY` |
 | File write | no | none |
 | Shell | no | none |
 
@@ -67,6 +67,8 @@ Then call `evaluate_free_guard` / `evaluateFreeGuard`. Allow a swap only when th
 
 Paid mode is off unless the user passes `--paid` or `enable_paid=True`. A server `hazard_detected` flag never starts a payment by itself.
 
+Prepaid Bearer path: buy a `$1 / $5 / $19 / $49` USDC pass at `https://a2a.kaeloracle.xyz/pass`, then set `KAELON_API_KEY` or `--api-key` to the returned `kael_live_…` token. Paid MCP calls then send `Authorization: Bearer <key>` and debit prepaid credits. This path does not need `eth_account` or `KAELON_BUYER_KEY`. Free quickchecks never send the Bearer header.
+
 Caps: default `$0.03` per call, hard ceiling `$0.05`, default `$0.10` per process. Recipients must be `0xDf8E6553c55F68cAC6092007D970D19B0b512413`. Origin must stay `https://a2a.kaeloracle.xyz`.
 
 Paid upgrades: `kaelon_paid_base_token_audit` `$0.02`, `kaelon_paid_presign_firewall` `$0.02`, `kaelon_paid_solana_token_audit` `$0.02`, `kaelon_paid_xrpl_fxrp_audit` `$0.02`, `kaelon_paid_rwa_commodity_audit` `$0.03`.
@@ -83,4 +85,5 @@ Refuse signing unless `evaluate_free_guard` returns `allow_swap: true`. Also enf
 python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453
 python3 kaelon_guard.py --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --chain 900
 python3 kaelon_guard.py --mcp-stdio
+KAELON_API_KEY=kael_live_… python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453 --paid
 ```
