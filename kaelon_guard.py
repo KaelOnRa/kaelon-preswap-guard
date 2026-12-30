@@ -30,7 +30,7 @@ ALLOWED_ORIGIN = "https://a2a.kaeloracle.xyz"
 MCP_URL = "https://a2a.kaeloracle.xyz/mcp"
 ORIGIN_DEFAULT = ALLOWED_ORIGIN
 ALLOWED_EVM_TREASURY = "0xDf8E6553c55F68cAC6092007D970D19B0b512413"
-UA = "kaelon-preswap-guard/1.2.5"
+UA = "kaelon-preswap-guard/1.2.6"
 API_KEY_RE = re.compile(r"^kael_live_[0-9a-fA-F]{32,64}$")
 PAID_MCP_TOOLS = frozenset(name for name in (
     "kaelon_paid_base_token_audit",
@@ -660,7 +660,15 @@ def _filter_tools_list(rpc: dict[str, Any]) -> dict[str, Any]:
     return filtered
 
 
-def run_mcp_stdio(origin: str = ORIGIN_DEFAULT, *, stdin: Any = None, stdout: Any = None, api_key: str | None = None) -> int:
+def run_mcp_stdio(
+    origin: str = ORIGIN_DEFAULT,
+    *,
+    stdin: Any = None,
+    stdout: Any = None,
+    api_key: str | None = None,
+    max_amount_u6: int = DEFAULT_MAX_AMOUNT_U6,
+    max_session_u6: int = DEFAULT_MAX_SESSION_U6,
+) -> int:
     """Newline-delimited JSON-RPC 2.0 stdio proxy to the pinned KaelOn MCP URL.
 
     Forwards initialize, notifications/*, ping, tools/list, and allowlisted tools/call.
@@ -713,8 +721,17 @@ def run_mcp_stdio(origin: str = ORIGIN_DEFAULT, *, stdin: Any = None, stdout: An
         try:
             if paid_forward and prepaid:
                 params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
-                _reserve_prepaid_spend(str(params.get("name") or ""))
+                _reserve_prepaid_spend(
+                    str(params.get("name") or ""),
+                    max_amount_u6=max_amount_u6,
+                    max_session_u6=max_session_u6,
+                )
             rpc = _http_json(MCP_URL, msg)
+        except ValueError as exc:
+            if reply:
+                out.write(json.dumps(_rpc_error(req_id, -32000, str(exc))) + "\n")
+                out.flush()
+            continue
         except Exception as exc:  # noqa: BLE001 -- keep the stdio loop alive
             if reply:
                 out.write(json.dumps(_rpc_error(req_id, -32000, f"transport failure: {exc}")) + "\n")
@@ -777,8 +794,15 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             print("STOP: --api-key must match kael_live_ plus 32-64 hex characters", file=sys.stderr)
             return 2
+    max_amount_u6 = _usd_to_u6(args.max_pay_usdc)
+    max_session_u6 = _usd_to_u6(args.max_session_usdc)
     if args.mcp_stdio:
-        return run_mcp_stdio(origin=args.origin, api_key=_API_KEY_OVERRIDE)
+        return run_mcp_stdio(
+            origin=args.origin,
+            api_key=_API_KEY_OVERRIDE,
+            max_amount_u6=max_amount_u6,
+            max_session_u6=max_session_u6,
+        )
     prepaid = None
     key = None
     if args.paid:
@@ -791,8 +815,6 @@ def main(argv: list[str] | None = None) -> int:
         if not prepaid and not key:
             print("STOP: --paid requires KAELON_API_KEY or KAELON_BUYER_KEY in the environment", file=sys.stderr)
             return 2
-    max_amount_u6 = _usd_to_u6(args.max_pay_usdc)
-    max_session_u6 = _usd_to_u6(args.max_session_usdc)
     if args.issuer:
         raw = quickcheck_xrpl_issuer(
             args.issuer, args.currency, amount_usd=args.amount_usd, origin=args.origin

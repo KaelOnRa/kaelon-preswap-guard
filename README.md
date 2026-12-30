@@ -2,7 +2,7 @@
 
 Drop-in pre-swap guard for ClawHub / OpenClaw, Cursor, Claude Code, Coinbase AgentKit, and custom Python/Node bots.
 
-KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC, or prepaid Bearer credits from `KAELON_API_KEY`. Kit version `v1.2.5`.
+KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC, or prepaid Bearer credits from `KAELON_API_KEY`. Kit version `v1.2.6`.
 
 Custody 0. Not financial advice.
 
@@ -72,7 +72,7 @@ Paid Python path prefers `KAELON_API_KEY` / `--api-key` (`kael_live_` + 32-64 he
 
 ## Privacy
 
-The kit sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp` only. Redirects and caller-selected origins are rejected. Private keys stay local. Paid mode may send a signed USDC authorization, or transmit `KAELON_API_KEY` over HTTPS as `Authorization: Bearer` on paid MCP calls only. Free quickchecks omit that header. It does not send private keys, trader wallets, or post-swap transaction hashes. The stdio bridge forwards only initialize/ping/tools methods, and `tools/call` only for the declared allowlist. Paid stdio forwards attach the prepaid Bearer when `KAELON_API_KEY` is set, and still honor the process spend caps. Build metadata pins `setuptools==84.2.1`.
+The kit sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp` only. Redirects and caller-selected origins are rejected. Private keys stay local. Paid mode may send a signed USDC authorization, or transmit `KAELON_API_KEY` over HTTPS as `Authorization: Bearer` on paid MCP calls only. Free quickchecks omit that header. It does not send private keys, trader wallets, or post-swap transaction hashes. The stdio bridge forwards only initialize/ping/tools methods, and `tools/call` only for the declared allowlist. Paid stdio forwards attach the prepaid Bearer when `KAELON_API_KEY` is set, and still honor the process spend caps, including `--max-pay-usdc` and `--max-session-usdc`. Node `mcpCall` reserves the same caps locally before `fetch`. Build metadata pins `setuptools==84.2.1`.
 
 ## Paid entry prices
 

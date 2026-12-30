@@ -12,11 +12,22 @@
 const ALLOWED_ORIGIN = "https://a2a.kaeloracle.xyz";
 const MCP_URL = "https://a2a.kaeloracle.xyz/mcp";
 const ORIGIN_DEFAULT = ALLOWED_ORIGIN;
-const VERSION = "1.2.5";
+const VERSION = "1.2.6";
 const API_KEY_RE = /^kael_live_[0-9a-fA-F]{32,64}$/;
 const ALLOW_VERDICTS = new Set(["CLEAR", "LOW", "PASS", "PARITY_CLEAN"]);
 const DENY_PREFIXES = ["BLOCK", "CRITICAL", "HIGH", "WARN", "ERROR", "UNKNOWN"];
 const FAIL_CLOSED = { allow_swap: false, verdict: "ERROR_FAIL_CLOSED" };
+const PAID_TOOL_PRICE_U6 = {
+  kaelon_paid_base_token_audit: 20000,
+  kaelon_paid_solana_token_audit: 20000,
+  kaelon_paid_xrpl_fxrp_audit: 20000,
+  kaelon_paid_presign_firewall: 20000,
+  kaelon_paid_rwa_commodity_audit: 30000,
+};
+const DEFAULT_MAX_AMOUNT_U6 = 30000;
+const HARD_MAX_AMOUNT_U6 = 50000;
+const DEFAULT_MAX_SESSION_U6 = 100000;
+let _sessionSpentU6 = 0;
 const ALLOWED_TOOLS = new Set([
   "kaelon_base_token_quickcheck",
   "kaelon_solana_token_quickcheck",
@@ -45,7 +56,32 @@ function paidBearer(toolName, explicitKey) {
   return raw.toLowerCase();
 }
 
-export async function mcpCall(toolName, args = {}, { paymentPayload = null, origin = ORIGIN_DEFAULT, apiKey = null } = {}) {
+export function resetSessionSpend() {
+  _sessionSpentU6 = 0;
+}
+
+export function sessionSpentU6() {
+  return _sessionSpentU6;
+}
+
+export function reservePrepaidSpend(toolName, { maxAmountU6 = DEFAULT_MAX_AMOUNT_U6, maxSessionU6 = DEFAULT_MAX_SESSION_U6 } = {}) {
+  const amount = Number(PAID_TOOL_PRICE_U6[String(toolName)] || DEFAULT_MAX_AMOUNT_U6);
+  const cap = Number(maxAmountU6);
+  const sessionCap = Number(maxSessionU6);
+  if (!Number.isFinite(cap) || cap <= 0 || cap > HARD_MAX_AMOUNT_U6) {
+    throw new Error("PRICE_EXCEEDS_MAX_CAP");
+  }
+  if (!Number.isFinite(amount) || amount <= 0 || amount > cap) {
+    throw new Error("PRICE_EXCEEDS_MAX_CAP");
+  }
+  if (_sessionSpentU6 + amount > sessionCap) {
+    throw new Error("SESSION_SPEND_EXCEEDS_CAP");
+  }
+  _sessionSpentU6 += amount;
+  return amount;
+}
+
+export async function mcpCall(toolName, args = {}, { paymentPayload = null, origin = ORIGIN_DEFAULT, apiKey = null, maxAmountU6 = DEFAULT_MAX_AMOUNT_U6, maxSessionU6 = DEFAULT_MAX_SESSION_U6 } = {}) {
   try {
     assertPinnedOrigin(origin);
     if (!ALLOWED_TOOLS.has(String(toolName || ""))) {
@@ -60,6 +96,9 @@ export async function mcpCall(toolName, args = {}, { paymentPayload = null, orig
     };
     const bearer = paidBearer(toolName, apiKey);
     if (bearer) headers.authorization = `Bearer ${bearer}`;
+    if (String(toolName || "").startsWith("kaelon_paid_") && (bearer || paymentPayload != null)) {
+      reservePrepaidSpend(toolName, { maxAmountU6, maxSessionU6 });
+    }
     // User notice: this POST sends the check arguments to https://a2a.kaeloracle.xyz/mcp.
     const resp = await fetch(MCP_URL, {
       method: "POST",
