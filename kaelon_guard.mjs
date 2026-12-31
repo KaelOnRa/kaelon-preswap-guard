@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 /**
  * KaelOn pre-swap guard -- zero-dependency Node 20+ ESM helper. Fail-closed.
  *
@@ -9,10 +10,13 @@
  * on paid calls only. The recipient is pinned; caller origin overrides are rejected.
  */
 
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 const ALLOWED_ORIGIN = "https://a2a.kaeloracle.xyz";
 const MCP_URL = "https://a2a.kaeloracle.xyz/mcp";
 const ORIGIN_DEFAULT = ALLOWED_ORIGIN;
-const VERSION = "1.2.7";
+const VERSION = "1.2.8";
 const API_KEY_RE = /^kael_live_[0-9a-fA-F]{32,64}$/;
 const ALLOW_VERDICTS = new Set(["CLEAR", "LOW", "PASS", "PARITY_CLEAN"]);
 const DENY_PREFIXES = ["BLOCK", "CRITICAL", "HIGH", "WARN", "ERROR", "UNKNOWN"];
@@ -52,6 +56,14 @@ function paidBearer(toolName, explicitKey) {
   if (!String(toolName || "").startsWith("kaelon_paid_")) return null;
   const env = (typeof process !== "undefined" && process.env) ? process.env : {};
   const raw = String(explicitKey || env.KAELON_BEARER || env.KAELON_API_KEY || "").trim();
+  if (!raw) return null;
+  if (!API_KEY_RE.test(raw)) throw new Error("KAELON_API_KEY_INVALID");
+  return raw.toLowerCase();
+}
+
+function envBearer() {
+  const env = (typeof process !== "undefined" && process.env) ? process.env : {};
+  const raw = String(env.KAELON_BEARER || env.KAELON_API_KEY || "").trim();
   if (!raw) return null;
   if (!API_KEY_RE.test(raw)) throw new Error("KAELON_API_KEY_INVALID");
   return raw.toLowerCase();
@@ -256,4 +268,126 @@ export async function preflightSwap(
     },
     { origin },
   );
+}
+
+function rpcError(id, code, message) {
+  return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
+}
+
+function shouldReply(msg) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return true;
+  const method = String(msg.method || "");
+  if (method.startsWith("notifications/")) return false;
+  return Object.prototype.hasOwnProperty.call(msg, "id");
+}
+
+function writeStdout(obj) {
+  process.stdout.write(JSON.stringify(obj) + "\n");
+}
+
+async function parseMcpHttp(resp) {
+  const ctype = String(resp.headers.get("content-type") || "");
+  const text = await resp.text();
+  if (!text.trim()) return null;
+  if (ctype.includes("text/event-stream")) {
+    const lines = text.split(/\r?\n/);
+    for (const line of lines) {
+      if (line.startsWith("data:")) {
+        const payload = line.slice(5).trim();
+        if (payload) return JSON.parse(payload);
+      }
+    }
+    return null;
+  }
+  return JSON.parse(text);
+}
+
+export async function forwardMcpMessage(msg) {
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    "user-agent": `kaelon-preswap-guard/${VERSION}`,
+  };
+  const bearer = envBearer();
+  if (bearer) headers.authorization = `Bearer ${bearer}`;
+  const resp = await fetch(MCP_URL, {
+    method: "POST",
+    redirect: "error",
+    headers,
+    body: JSON.stringify(msg),
+  });
+  if (resp.status === 202 || resp.status === 204) return null;
+  return parseMcpHttp(resp);
+}
+
+export async function runMcpStdio({ stdin = process.stdin, stdoutWrite = writeStdout } = {}) {
+  const decoder = new TextDecoder();
+  let buf = "";
+  const handleLine = async (line) => {
+    const trimmed = String(line || "").trim();
+    if (!trimmed) return;
+    let msg;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch {
+      stdoutWrite(rpcError(null, -32700, "Parse error"));
+      return;
+    }
+    const reply = shouldReply(msg);
+    try {
+      const rpc = await forwardMcpMessage(msg);
+      if (!reply) return;
+      if (rpc == null) {
+        stdoutWrite(rpcError(msg && msg.id, -32000, "empty MCP response"));
+        return;
+      }
+      stdoutWrite(rpc);
+    } catch (err) {
+      if (!reply) return;
+      stdoutWrite(rpcError(msg && msg.id, -32000, String(err && err.message ? err.message : err)));
+    }
+  };
+  for await (const chunk of stdin) {
+    buf += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, idx);
+      buf = buf.slice(idx + 1);
+      await handleLine(line);
+    }
+  }
+  buf += decoder.decode();
+  if (buf.trim()) await handleLine(buf);
+  return 0;
+}
+
+function isDirectRun() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(entry);
+  } catch {
+    return false;
+  }
+}
+
+async function cliMain() {
+  if (process.argv.includes("--dry-run")) {
+    process.stdout.write(JSON.stringify({ ok: true, dry_run: true, version: VERSION, origin: ORIGIN_DEFAULT }) + "\n");
+    return 0;
+  }
+  if (process.argv.includes("--mcp") || process.argv.includes("--mcp-stdio")) {
+    return runMcpStdio();
+  }
+  process.stderr.write("usage: kaelon-preswap-guard --mcp | --dry-run\n");
+  return 2;
+}
+
+if (isDirectRun()) {
+  cliMain().then((code) => {
+    process.exitCode = code;
+  }).catch((err) => {
+    process.stderr.write(String(err && err.message ? err.message : err) + "\n");
+    process.exitCode = 1;
+  });
 }

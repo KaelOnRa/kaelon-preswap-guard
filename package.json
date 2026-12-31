@@ -1,0 +1,44 @@
+{
+  "name": "kaelon-preswap-guard",
+  "version": "1.2.8",
+  "description": "Zero-dependency KaelOn pre-swap guard and GitHub npx stdio-to-remote MCP bridge",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "kaelon-preswap-guard": "./kaelon_guard.mjs"
+  },
+  "files": [
+    "kaelon_guard.mjs",
+    "kaelon_guard.py",
+    "SKILL.md",
+    "README.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "LICENSE",
+    "icon.png",
+    "glama.json",
+    "pyproject.toml",
+    "examples"
+  ],
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "x402",
+    "erc-4626",
+    "defi",
+    "ai-agents",
+    "base",
+    "solana",
+    "flare",
+    "usdc",
+    "token-audit"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/KaelOnRa/kaelon-preswap-guard.git"
+  },
+  "homepage": "https://a2a.kaeloracle.xyz"
+}

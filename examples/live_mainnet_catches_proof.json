@@ -1,0 +1,50 @@
+{
+  "schema": "kaelon.preswap.live_mainnet_catches.v1",
+  "kit": "1.2.8",
+  "source": "https://a2a.kaeloracle.xyz/.well-known/horizon4-proof.json",
+  "read_only": true,
+  "custody": 0,
+  "pinned_block": 78092988,
+  "catches": [
+    {
+      "id": "lodestar_444_maxwithdraw_cliff",
+      "detector": "D1_erc4626_liquidity_cliff",
+      "cliff_bps": 8563,
+      "verdict": "RESIZE",
+      "vault": "0x87b09bE7A253C2af187c9af17cDEDcEAf4A9780E",
+      "holder": "0xE03fDe8E002bb1BA25a27d18463F571220f000bc",
+      "entitled_u6": 70145409,
+      "max_withdraw_u6": 10073895
+    },
+    {
+      "id": "clubvault_eip1967_impl_drift",
+      "detector": "D6_eip1967_proxy_drift",
+      "verdict": "HOLD",
+      "proxy": "0xf04063EcD40098970fDD80460722Ae9D23531244",
+      "live_impl": "0x9b51319bbe65557cda5254722d27ec4dc7187f07",
+      "historical_impl": "0x3586d2d98aF142f6Fc96FE2a514c04e536fDA318"
+    },
+    {
+      "id": "koban_ckoban_hop1_thin_pool",
+      "detector": "D8_thin_pool_impact_cliff",
+      "hop1_impact_bps": 462.0565,
+      "verdict": "REROUTE",
+      "route": "SPARK_V31_KOBAN_FXRP+SPARK_V2_FXRP_CKOBAN",
+      "better_path": "DIRECT_WRAP"
+    },
+    {
+      "id": "base_holocene_fee_law",
+      "detector": "D7_eip1559_next_block_determinism",
+      "chain_id": 8453,
+      "fee_law": "base_holocene_jovian_extradata",
+      "max_abs_next_block_error_bps": 0.0
+    },
+    {
+      "id": "flare_helicon_fee_law",
+      "detector": "D7_eip1559_next_block_determinism",
+      "chain_id": 14,
+      "fee_law": "flare_helicon_sae_acp176_acp283",
+      "max_abs_next_block_error_bps": 0.0
+    }
+  ]
+}

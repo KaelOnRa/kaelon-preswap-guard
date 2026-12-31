@@ -1,7 +1,7 @@
 ---
 name: kaelon-preswap-guard
-version: 1.2.7
-description: Pre-swap EVM Solana XRPL RWA and DEX risk checks plus --mcp-stdio proxy to https://a2a.kaeloracle.xyz/mcp with optional paid MCP audits using KAELON_BEARER or KAELON_API_KEY Bearer header or local KAELON_BUYER_KEY EIP-3009 USDC signature.
+version: 1.2.8
+description: Pre-swap EVM Solana XRPL RWA DEX checks plus --mcp/--mcp-stdio REST/MCP bridge to https://a2a.kaeloracle.xyz with optional paid audits using KAELON_BEARER or KAELON_API_KEY or local KAELON_BUYER_KEY.
 permissions:
   - network
   - env
@@ -85,5 +85,7 @@ Refuse signing unless `evaluate_free_guard` returns `allow_swap: true`. Also enf
 python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453
 python3 kaelon_guard.py --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --chain 900
 python3 kaelon_guard.py --mcp-stdio
+node kaelon_guard.mjs --mcp
+npx -y github:KaelOnRa/kaelon-preswap-guard --mcp
 KAELON_BEARER=kael_live_<hex> python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453 --paid
 ```

@@ -30,7 +30,7 @@ ALLOWED_ORIGIN = "https://a2a.kaeloracle.xyz"
 MCP_URL = "https://a2a.kaeloracle.xyz/mcp"
 ORIGIN_DEFAULT = ALLOWED_ORIGIN
 ALLOWED_EVM_TREASURY = "0xDf8E6553c55F68cAC6092007D970D19B0b512413"
-UA = "kaelon-preswap-guard/1.2.7"
+UA = "kaelon-preswap-guard/1.2.8"
 API_KEY_RE = re.compile(r"^kael_live_[0-9a-fA-F]{32,64}$")
 PAID_MCP_TOOLS = frozenset(name for name in (
     "kaelon_paid_base_token_audit",
@@ -854,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="print kit version and exit 0 without network or payment")
     args = ap.parse_args(argv)
     if args.dry_run:
-        print(json.dumps({"ok": True, "dry_run": True, "version": "1.2.7", "ua": UA, "origin": ORIGIN_DEFAULT}))
+        print(json.dumps({"ok": True, "dry_run": True, "version": "1.2.8", "ua": UA, "origin": ORIGIN_DEFAULT}))
         return 0
     global _API_KEY_OVERRIDE
     try:

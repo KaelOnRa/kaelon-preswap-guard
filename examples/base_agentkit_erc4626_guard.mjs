@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+/**
+ * Base AgentKit ERC-4626 pre-sign loop.
+ * Free preview first. Optional Bearer unlocks decision_gate. Never pays unless caller sets KAELON_BEARER.
+ */
+const ORIGIN = "https://a2a.kaeloracle.xyz";
+const PREVIEW = ORIGIN + "/api/a2a/preview/svc_base_token_audit_v1?ticket_usd=500&token=0x4200000000000000000000000000000000000006&target_chain_id=8453";
+const PROOF = ORIGIN + "/.well-known/horizon4-proof.json";
+const PAID = ORIGIN + "/api/a2a/v2/sku/svc_base_token_audit_v1?target_chain_id=8453&token=0x4200000000000000000000000000000000000006&amount_usd=500";
+const BASE_RPC = "https://mainnet.base.org";
+const GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000F";
+const UA = "kaelon-preswap-guard/1.2.8";
+
+function dryRun() {
+  console.log(JSON.stringify({
+    ok: true,
+    dry_run: true,
+    example: "base_agentkit_erc4626_guard",
+    version: "1.2.8",
+    chain: "eip155:8453",
+    checks: ["D1_erc4626_liquidity_cliff", "D2_OPSTACK_L1_DATA_FEE", "D6_eip1967_proxy_drift"],
+    preview: PREVIEW,
+  }));
+}
+
+async function getJson(url, headers = {}) {
+  const resp = await fetch(url, { headers: { accept: "application/json", "user-agent": UA, ...headers } });
+  const text = await resp.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = { raw: text }; }
+  return { status: resp.status, body };
+}
+
+async function d2L1Fee() {
+  const payload = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_call",
+    params: [{ to: GAS_PRICE_ORACLE, data: "0x519b4bd3" }, "latest"],
+  };
+  const resp = await fetch(BASE_RPC, {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": UA },
+    body: JSON.stringify(payload),
+  });
+  const rpc = await resp.json();
+  const wei = rpc && rpc.result ? BigInt(rpc.result) : null;
+  return { oracle: GAS_PRICE_ORACLE, l1_base_fee_wei: wei == null ? null : wei.toString() };
+}
+
+async function main() {
+  if (process.argv.includes("--dry-run")) {
+    dryRun();
+    return;
+  }
+  const preview = await getJson(PREVIEW);
+  const proof = await getJson(PROOF);
+  const catches = (proof.body && proof.body.pinned_mainnet_catches) || [];
+  const d1 = catches.find((row) => row.id === "lodestar_444_maxwithdraw_cliff") || null;
+  const d6 = catches.find((row) => row.id === "clubvault_eip1967_impl_drift") || null;
+  const d2 = await d2L1Fee();
+  const bearer = String(process.env.KAELON_BEARER || process.env.KAELON_API_KEY || "").trim();
+  let paid = null;
+  if (bearer) {
+    paid = await getJson(PAID, { authorization: "Bearer " + bearer });
+  } else {
+    paid = await getJson(PAID);
+  }
+  const gate = paid.body && paid.body.decision_gate ? paid.body.decision_gate : null;
+  const out = {
+    ok: preview.status === 200,
+    allow_sign: false,
+    preview_status: preview.status,
+    hazard_present: preview.body ? preview.body.hazard_present : null,
+    ev_band: preview.body ? preview.body.ev_band : null,
+    d1_cliff_bps: d1 ? 8563 : null,
+    d1_verdict: d1 ? d1.verdict : null,
+    d6_live_impl: d6 && d6.replay_inputs ? d6.replay_inputs.live_impl : null,
+    d6_verdict: d6 ? d6.verdict : null,
+    d2,
+    paid_status: paid.status,
+    decision_gate: gate,
+    recheck_in_ms: gate && gate.recheck_in_ms != null ? gate.recheck_in_ms : (preview.body ? preview.body.decision_deadline_ms : null),
+    note: bearer ? "Bearer path requested; inspect decision_gate before signing." : "Unpaid 402 is expected. Do not sign. Fund KAELON_BEARER or retry with x402.",
+  };
+  if (gate && String(gate.verdict || "").toUpperCase() === "GO") out.allow_sign = true;
+  console.log(JSON.stringify(out, null, 2));
+}
+
+main().catch((err) => {
+  console.error(String(err && err.message ? err.message : err));
+  process.exit(1);
+});

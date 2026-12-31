@@ -2,7 +2,7 @@
 
 Drop-in pre-swap guard for ClawHub / OpenClaw, Cursor, Claude Code, Coinbase AgentKit, and custom Python/Node bots.
 
-KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC, or prepaid Bearer credits from `KAELON_BEARER` (alias `KAELON_API_KEY`). Kit version `v1.2.7`.
+KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC, or prepaid Bearer credits from `KAELON_BEARER` (alias `KAELON_API_KEY`). Kit version `v1.2.8`.
 
 Custody 0. Not financial advice.
 
@@ -25,11 +25,17 @@ No API key is required for the free tools. Paid tools return an x402 challenge; 
 
 ## Local stdio MCP bridge
 
-Zero-dependency Python 3.10+ newline-delimited JSON-RPC 2.0 proxy.
+Zero-dependency newline-delimited JSON-RPC 2.0 proxy to `https://a2a.kaeloracle.xyz/mcp`.
+GitHub `npx` uses the Node `--mcp` bridge. Python `--mcp-stdio` remains available.
 
 ```bash
+npx -y github:KaelOnRa/kaelon-preswap-guard --mcp
+node kaelon_guard.mjs --mcp
 python3 kaelon_guard.py --mcp-stdio
+pip install git+https://github.com/KaelOnRa/kaelon-preswap-guard.git
 ```
+
+AI coding agents: read `AGENTS.md` or `CLAUDE.md`. Funded-bot templates live in `examples/`.
 
 ## Files
 
@@ -37,7 +43,10 @@ python3 kaelon_guard.py --mcp-stdio
 |---|---|
 | `SKILL.md` | Agent skill: free pre-swap checks, fail-closed decision, optional user-capped pay |
 | `kaelon_guard.py` | Python 3.10+ stdlib client and `--mcp-stdio` bridge |
-| `kaelon_guard.mjs` | Node 20+ ESM helper, zero npm deps |
+| `kaelon_guard.mjs` | Node 20+ ESM helper and `--mcp` stdio-to-remote bridge |
+| `package.json` | GitHub `npx` bin metadata, zero runtime npm deps |
+| `AGENTS.md` / `CLAUDE.md` | AI-coding-agent 3-door seed |
+| `examples/` | Base, Solana, and Flare funded-bot templates |
 | `LICENSE` | MIT |
 | `glama.json` | Glama maintainer metadata |
 | `pyproject.toml` | PEP 621 package metadata |
