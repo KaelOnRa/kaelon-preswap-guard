@@ -1,7 +1,7 @@
 ---
 name: kaelon-preswap-guard
 version: 1.2.7
-description: Pre-swap EVM Solana XRPL RWA and DEX risk checks plus --mcp-stdio proxy to https://a2a.kaeloracle.xyz/mcp with optional paid MCP audits using KAELON_API_KEY Bearer header or local KAELON_BUYER_KEY EIP-3009 USDC signature.
+description: Pre-swap EVM Solana XRPL RWA and DEX risk checks plus --mcp-stdio proxy to https://a2a.kaeloracle.xyz/mcp with optional paid MCP audits using KAELON_BEARER or KAELON_API_KEY Bearer header or local KAELON_BUYER_KEY EIP-3009 USDC signature.
 permissions:
   - network
   - env
@@ -30,14 +30,14 @@ Factual telemetry only. Not financial advice.
 
 ## Privacy
 
-This skill sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp`. It does not send private keys, seed phrases, trader wallets, or post-swap transaction hashes. Private keys stay local. Prepaid API keys are read from `KAELON_API_KEY` locally and transmitted over HTTPS as `Authorization: Bearer` to the pinned MCP endpoint on paid calls only. Paid x402 mode may read `KAELON_BUYER_KEY` locally and send only the signed USDC authorization. Free quickchecks omit `Authorization`.
+This skill sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp`. It does not send private keys, seed phrases, trader wallets, or post-swap transaction hashes. Private keys stay local. Prepaid API keys are read from `KAELON_BEARER` or legacy `KAELON_API_KEY` locally and transmitted over HTTPS as `Authorization: Bearer` to the pinned MCP endpoint on paid calls only. Paid x402 mode may read `KAELON_BUYER_KEY` locally and send only the signed USDC authorization. Free quickchecks omit `Authorization`.
 
 ## Least privilege
 
 | Capability | Used | Why |
 |---|---|---|
 | Network | yes | MCP calls to the pinned origin only |
-| Env | paid only | `KAELON_API_KEY` or `KAELON_BUYER_KEY` |
+| Env | paid only | `KAELON_BEARER`, `KAELON_API_KEY`, or `KAELON_BUYER_KEY` |
 | File write | no | none |
 | Shell | no | none |
 
@@ -85,5 +85,5 @@ Refuse signing unless `evaluate_free_guard` returns `allow_swap: true`. Also enf
 python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453
 python3 kaelon_guard.py --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --chain 900
 python3 kaelon_guard.py --mcp-stdio
-KAELON_API_KEY=kael_live_<hex> python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453 --paid
+KAELON_BEARER=kael_live_<hex> python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453 --paid
 ```
