@@ -1,0 +1,10 @@
+# ClawHub 1.2.10 skill bundle stays lean like the passing 1.2.7 listing.
+# GitHub v1.2.10 keeps the full honest kit, including AGENTS.md, CLAUDE.md, examples/, and package.json.
+AGENTS.md
+CLAUDE.md
+examples/
+package.json
+.clawhubignore
+.git/
+__pycache__/
+*.pyc

@@ -2,7 +2,7 @@
 
 Drop-in pre-swap guard for ClawHub / OpenClaw, Cursor, Claude Code, Coinbase AgentKit, and custom Python/Node bots.
 
-KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC, or prepaid Bearer credits from `KAELON_BEARER` (alias `KAELON_API_KEY`). Kit version `v1.2.8`.
+KaelOn serves factual EVM, Solana, XRPL, RWA commodity, and DEX telemetry at `https://a2a.kaeloracle.xyz`. Free MCP tools need no keys. Optional paid audits are user-capped gasless USDC, or prepaid Bearer credits from `KAELON_BEARER` (alias `KAELON_API_KEY`). Kit version `v1.2.10`.
 
 Custody 0. Not financial advice.
 
@@ -26,24 +26,26 @@ No API key is required for the free tools. Paid tools return an x402 challenge; 
 ## Local stdio MCP bridge
 
 Zero-dependency newline-delimited JSON-RPC 2.0 proxy to `https://a2a.kaeloracle.xyz/mcp`.
-The Node `--mcp` bridge attaches Bearer only on `kaelon_paid_*` tools/call and reserves local spend caps first.
+The Node `--mcp` bridge attaches Bearer only on `kaelon_paid_*` tools/call, never on initialize/ping/tools/list, and reserves local spend caps first (`--max-pay-usdc 0.03`, `--max-session-usdc 0.10`).
 Python `--mcp-stdio` remains available.
 
 Local checkout, no remote install:
 
 ```bash
-node kaelon_guard.mjs --mcp
-python3 kaelon_guard.py --mcp-stdio
+node kaelon_guard.mjs --mcp --max-pay-usdc 0.03 --max-session-usdc 0.10
+python3 kaelon_guard.py --mcp-stdio --max-pay-usdc 0.03 --max-session-usdc 0.10
 ```
 
-Optional pinned GitHub install downloads and executes third-party code with the caller permissions. Review the commit first. Do not run it with production wallet keys.
+Optional pinned GitHub install downloads and executes third-party code with the caller permissions. Review the `v1.2.10` tag first. Use an isolated environment. Do not run it with production wallet keys. Ask the operator before executing.
 
 ```bash
-npx github:KaelOnRa/kaelon-preswap-guard#v1.2.8 --mcp
-pip install git+https://github.com/KaelOnRa/kaelon-preswap-guard.git@v1.2.8
+npx -y github:KaelOnRa/kaelon-preswap-guard#v1.2.10 --mcp
+pip install "git+https://github.com/KaelOnRa/kaelon-preswap-guard.git@v1.2.10"
 ```
 
-AI coding agents: read `AGENTS.md` or `CLAUDE.md`. Funded-bot templates live in `examples/`.
+Use the `v1.2.10` tag only. Do not install from a mutable branch ref.
+
+AI coding agents: read `AGENTS.md` or `CLAUDE.md`. Funded-bot templates live in `examples/`. Those templates default to `--dry-run` and stay fail-closed unless `--live` is passed.
 
 ## Files
 
@@ -52,13 +54,14 @@ AI coding agents: read `AGENTS.md` or `CLAUDE.md`. Funded-bot templates live in 
 | `SKILL.md` | Agent skill: free pre-swap checks, fail-closed decision, optional user-capped pay |
 | `kaelon_guard.py` | Python 3.10+ stdlib client and `--mcp-stdio` bridge |
 | `kaelon_guard.mjs` | Node 20+ ESM helper and `--mcp` stdio-to-remote bridge |
-| `package.json` | GitHub `npx` bin metadata, zero runtime npm deps |
+| `package.json` | GitHub install metadata, zero runtime npm deps |
 | `AGENTS.md` / `CLAUDE.md` | AI-coding-agent 3-door seed |
 | `examples/` | Base, Solana, and Flare funded-bot templates |
 | `LICENSE` | MIT |
 | `glama.json` | Glama maintainer metadata |
 | `pyproject.toml` | PEP 621 package metadata |
 | `Dockerfile` | Glama / container stdio entrypoint |
+| `.clawhubignore` | Keeps developer templates out of the ClawHub skill bundle |
 
 ## Free check
 
@@ -82,14 +85,14 @@ console.log(evaluateFreeGuard(raw, 500));
 
 1. Call a free tool first.
 2. Run `evaluate_free_guard` / `evaluateFreeGuard`. Missing `hazard_detected` or `risk_band` denies.
-3. Paid mode is opt-in (`--paid`) and capped (`--max-pay-usdc 0.03`, `--max-session-usdc 0.10`).
+3. Paid mode is opt-in (`--paid`) and capped (`--max-pay-usdc 0.03`, `--max-session-usdc 0.10`). A cap of `0` refuses paid signing with `SPEND_CAP_ZERO`.
 4. Do not sign unless `allow_swap` is true.
 
 Paid Python path prefers `KAELON_API_KEY` / `--api-key` (`kael_live_` + 32-64 hex) when `--paid` is passed, and falls back to `KAELON_BUYER_KEY` for capped x402 USDC. Prepaid Bearer calls honor the same per-call and session caps. Free checks omit `Authorization`. Use a low-balance buyer wallet if you choose the x402 path. Buy prepaid passes at `https://a2a.kaeloracle.xyz/pass`.
 
 ## Privacy
 
-The kit sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp` only. Redirects and caller-selected origins are rejected. Private keys stay local. Paid mode may send a signed USDC authorization, or transmit `KAELON_API_KEY` over HTTPS as `Authorization: Bearer` on paid MCP calls only. Free quickchecks omit that header. It does not send private keys, trader wallets, or post-swap transaction hashes. The stdio bridge forwards only initialize/ping/tools methods, and `tools/call` only for the declared allowlist. Paid stdio forwards attach the prepaid Bearer when `KAELON_API_KEY` is set, and still honor the process spend caps, including `--max-pay-usdc` and `--max-session-usdc`. Node `mcpCall` reserves the same caps locally before `fetch`. Build metadata pins `setuptools==84.2.1`.
+The kit sends token, mint, issuer, pair, chain id, and ticket USD to `https://a2a.kaeloracle.xyz/mcp` only. Redirects and caller-selected origins are rejected. Private keys stay local. Paid mode may send a signed USDC authorization, or transmit `KAELON_API_KEY` over HTTPS as `Authorization: Bearer` on paid MCP calls only. Free quickchecks omit that header. It does not send private keys, trader wallets, or post-swap transaction hashes. The stdio bridge forwards only initialize/ping/tools methods, and `tools/call` only for the declared allowlist. Paid stdio forwards attach the prepaid Bearer when `KAELON_API_KEY` is set, and still honor the process spend caps, including `--max-pay-usdc` and `--max-session-usdc`. Node `mcpCall` reserves the same caps locally before `fetch`. Diagnostics redact Bearer values as `[REDACTED]`. Build metadata pins `setuptools==84.2.1`.
 
 ## Paid entry prices
 
