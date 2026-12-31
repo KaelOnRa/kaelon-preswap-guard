@@ -1,7 +1,7 @@
 {
   "name": "kaelon-preswap-guard",
   "version": "1.2.8",
-  "description": "Zero-dependency KaelOn pre-swap guard and GitHub npx stdio-to-remote MCP bridge",
+  "description": "Zero-dependency KaelOn pre-swap guard and local stdio MCP bridge",
   "type": "module",
   "license": "MIT",
   "bin": {

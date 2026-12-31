@@ -60,18 +60,28 @@ def main() -> int:
     }).encode("utf-8")
     mcp_status, mcp = _req(MCP, data=mcp_body, headers={"Content-Type": "application/json"})
     structured = ((mcp.get("result") or {}).get("structuredContent") or {}) if isinstance(mcp, dict) else {}
+    paid_mode = "--paid" in sys.argv
     bearer = (os.environ.get("KAELON_BEARER") or os.environ.get("KAELON_API_KEY") or "").strip()
-    paid_headers = {"Authorization": "Bearer " + bearer} if bearer else None
-    paid_status, paid = _req(PAID, headers=paid_headers)
-    gate = paid.get("decision_gate") if isinstance(paid, dict) else None
+    paid_status, paid, gate = None, {}, None
+    if paid_mode:
+        paid_headers = {"Authorization": "Bearer " + bearer} if bearer else None
+        paid_status, paid = _req(PAID, headers=paid_headers)
+        gate = paid.get("decision_gate") if isinstance(paid, dict) else None
+    result = mcp.get("result") if isinstance(mcp, dict) else None
     verdict = str(structured.get("policy_verdict") or structured.get("risk_band") or "").upper()
     allow = (
         preview_status == 200
+        and mcp_status == 200
+        and isinstance(mcp, dict)
+        and "error" not in mcp
+        and isinstance(result, dict)
+        and result.get("isError") is not True
         and structured.get("ok") is True
+        and structured.get("isError") is False
         and structured.get("hazard_detected") is False
         and verdict in {"CLEAR", "LOW", "PASS", "PARITY_CLEAN"}
     )
-    if isinstance(gate, dict) and str(gate.get("verdict") or "").upper() != "GO":
+    if paid_mode and not (isinstance(gate, dict) and str(gate.get("verdict") or "").upper() == "GO"):
         allow = False
     print(json.dumps({
         "ok": preview_status == 200 and mcp_status == 200,
@@ -84,7 +94,7 @@ def main() -> int:
         "paid_status": paid_status,
         "decision_gate": gate,
         "recheck_in_ms": (gate or {}).get("recheck_in_ms") if isinstance(gate, dict) else preview.get("decision_deadline_ms"),
-        "note": "Refuse Jupiter signing unless allow_sign is true. Unpaid 402 is expected without KAELON_BEARER.",
+        "note": "Refuse Jupiter signing unless allow_sign is true. Paid audit runs only with --paid.",
     }, indent=2))
     return 0
 

@@ -58,10 +58,13 @@ def main() -> int:
     proof_status, proof = _req(PROOF)
     d7 = ((proof.get("deterministic_pre_sign_proofs") or {}).get("D7_eip1559_next_block_determinism") or {})
     flare = d7.get("flare") if isinstance(d7, dict) else {}
+    paid_mode = "--paid" in sys.argv
     bearer = (os.environ.get("KAELON_BEARER") or os.environ.get("KAELON_API_KEY") or "").strip()
-    paid_headers = {"Authorization": "Bearer " + bearer} if bearer else None
-    paid_status, paid = _req(PAID, headers=paid_headers)
-    gate = paid.get("decision_gate") if isinstance(paid, dict) else None
+    paid_status, paid, gate = None, {}, None
+    if paid_mode:
+        paid_headers = {"Authorization": "Bearer " + bearer} if bearer else None
+        paid_status, paid = _req(PAID, headers=paid_headers)
+        gate = paid.get("decision_gate") if isinstance(paid, dict) else None
     helicon_bps = None if not isinstance(flare, dict) else flare.get("max_abs_next_block_error_bps")
     allow = (
         preview_status == 200
@@ -81,7 +84,7 @@ def main() -> int:
         "paid_status": paid_status,
         "decision_gate": gate,
         "recheck_in_ms": (gate or {}).get("recheck_in_ms") if isinstance(gate, dict) else preview.get("decision_deadline_ms"),
-        "note": "Do not fill the Fely intent unless allow_fill is true. Unpaid 402 is expected without KAELON_BEARER.",
+        "note": "Do not fill the Fely intent unless allow_fill is true. Paid firewall runs only with --paid.",
     }, indent=2))
     return 0
 

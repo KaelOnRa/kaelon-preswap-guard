@@ -26,13 +26,21 @@ No API key is required for the free tools. Paid tools return an x402 challenge; 
 ## Local stdio MCP bridge
 
 Zero-dependency newline-delimited JSON-RPC 2.0 proxy to `https://a2a.kaeloracle.xyz/mcp`.
-GitHub `npx` uses the Node `--mcp` bridge. Python `--mcp-stdio` remains available.
+The Node `--mcp` bridge attaches Bearer only on `kaelon_paid_*` tools/call and reserves local spend caps first.
+Python `--mcp-stdio` remains available.
+
+Local checkout, no remote install:
 
 ```bash
-npx -y github:KaelOnRa/kaelon-preswap-guard --mcp
 node kaelon_guard.mjs --mcp
 python3 kaelon_guard.py --mcp-stdio
-pip install git+https://github.com/KaelOnRa/kaelon-preswap-guard.git
+```
+
+Optional pinned GitHub install downloads and executes third-party code with the caller permissions. Review the commit first. Do not run it with production wallet keys.
+
+```bash
+npx github:KaelOnRa/kaelon-preswap-guard#v1.2.8 --mcp
+pip install git+https://github.com/KaelOnRa/kaelon-preswap-guard.git@v1.2.8
 ```
 
 AI coding agents: read `AGENTS.md` or `CLAUDE.md`. Funded-bot templates live in `examples/`.
@@ -97,10 +105,11 @@ Before a delegated Flare swap, run the free hooks first. If the ticket is live, 
 1. `$0.002` Omni Ping -- `svc_omni_oracle_micro_ping_v1` -- confirms the public oracle/path is answering.
 2. `$0.02` Chain-14 Pre-Sign Firewall -- `svc_chain14_presign_firewall_v1` with `pair=FXRP/USDT0`, `action=SWAP`, `amount_usd` equal to the ticket.
 
-```bash
-# unpaid 402 challenge, then retry with the x402 payment header or a prepaid Bearer
-curl -sS -D - "https://a2a.kaeloracle.xyz/api/a2a/v2/sku/svc_omni_oracle_micro_ping_v1"
-curl -sS -D - "https://a2a.kaeloracle.xyz/api/a2a/v2/sku/svc_chain14_presign_firewall_v1?pair=FXRP/USDT0&action=SWAP&amount_usd=25"
-```
+Use the free preview URLs first:
+
+- `https://a2a.kaeloracle.xyz/api/a2a/preview/svc_omni_oracle_micro_ping_v1`
+- `https://a2a.kaeloracle.xyz/api/a2a/preview/svc_chain14_presign_firewall_v1?pair=FXRP/USDT0&action=SWAP&amount_usd=25`
+
+Paid SKU calls stay opt-in and require an explicit payment header or prepaid Bearer.
 
 Do not sign the delegated execution unless the firewall returns `allow_swap` / equivalent allow. This kit still never holds the trader key.

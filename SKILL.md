@@ -86,6 +86,5 @@ python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --cha
 python3 kaelon_guard.py --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --chain 900
 python3 kaelon_guard.py --mcp-stdio
 node kaelon_guard.mjs --mcp
-npx -y github:KaelOnRa/kaelon-preswap-guard --mcp
 KAELON_BEARER=kael_live_<hex> python3 kaelon_guard.py --token 0x4200000000000000000000000000000000000006 --chain 8453 --paid
 ```

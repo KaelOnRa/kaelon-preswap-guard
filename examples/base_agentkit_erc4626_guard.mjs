@@ -59,11 +59,12 @@ async function main() {
   const d1 = catches.find((row) => row.id === "lodestar_444_maxwithdraw_cliff") || null;
   const d6 = catches.find((row) => row.id === "clubvault_eip1967_impl_drift") || null;
   const d2 = await d2L1Fee();
+  const paidMode = process.argv.includes("--paid");
   const bearer = String(process.env.KAELON_BEARER || process.env.KAELON_API_KEY || "").trim();
-  let paid = null;
-  if (bearer) {
+  let paid = { status: null, body: null };
+  if (paidMode && bearer) {
     paid = await getJson(PAID, { authorization: "Bearer " + bearer });
-  } else {
+  } else if (paidMode) {
     paid = await getJson(PAID);
   }
   const gate = paid.body && paid.body.decision_gate ? paid.body.decision_gate : null;
@@ -81,7 +82,7 @@ async function main() {
     paid_status: paid.status,
     decision_gate: gate,
     recheck_in_ms: gate && gate.recheck_in_ms != null ? gate.recheck_in_ms : (preview.body ? preview.body.decision_deadline_ms : null),
-    note: bearer ? "Bearer path requested; inspect decision_gate before signing." : "Unpaid 402 is expected. Do not sign. Fund KAELON_BEARER or retry with x402.",
+    note: paidMode ? "Paid mode requested; inspect decision_gate before signing." : "Free preview only. Pass --paid to request a paid audit.",
   };
   if (gate && String(gate.verdict || "").toUpperCase() === "GO") out.allow_sign = true;
   console.log(JSON.stringify(out, null, 2));

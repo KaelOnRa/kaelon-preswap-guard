@@ -44,6 +44,7 @@ const ALLOWED_TOOLS = new Set([
   "kaelon_paid_rwa_commodity_audit",
   "kaelon_paid_presign_firewall",
 ]);
+const ALLOWED_STDIO_METHODS = new Set(["initialize", "ping", "tools/list", "tools/call"]);
 
 function assertPinnedOrigin(origin) {
   const got = String(origin || ORIGIN_DEFAULT).replace(/\/$/, "");
@@ -302,14 +303,40 @@ async function parseMcpHttp(resp) {
   return JSON.parse(text);
 }
 
+function stdioBlockReason(msg) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return "Invalid Request";
+  const method = String(msg.method || "");
+  if (method.startsWith("notifications/")) return null;
+  if (!ALLOWED_STDIO_METHODS.has(method)) return "METHOD_NOT_ALLOWED";
+  if (method === "tools/call") {
+    const params = msg.params && typeof msg.params === "object" ? msg.params : {};
+    const name = String(params.name || "");
+    if (!name.startsWith("kaelon_")) return "TOOL_NOT_ALLOWED";
+  }
+  return null;
+}
+
+function paidToolName(msg) {
+  if (!msg || String(msg.method || "") !== "tools/call") return "";
+  const params = msg.params && typeof msg.params === "object" ? msg.params : {};
+  const name = String(params.name || "");
+  return name.startsWith("kaelon_paid_") ? name : "";
+}
+
 export async function forwardMcpMessage(msg) {
   const headers = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
     "user-agent": `kaelon-preswap-guard/${VERSION}`,
   };
-  const bearer = envBearer();
-  if (bearer) headers.authorization = `Bearer ${bearer}`;
+  const paidName = paidToolName(msg);
+  if (paidName) {
+    const bearer = envBearer();
+    if (bearer) {
+      reservePrepaidSpend(paidName);
+      headers.authorization = `Bearer ${bearer}`;
+    }
+  }
   const resp = await fetch(MCP_URL, {
     method: "POST",
     redirect: "error",
@@ -334,6 +361,11 @@ export async function runMcpStdio({ stdin = process.stdin, stdoutWrite = writeSt
       return;
     }
     const reply = shouldReply(msg);
+    const blocked = stdioBlockReason(msg);
+    if (blocked) {
+      if (reply) stdoutWrite(rpcError(msg && msg.id, blocked === "Invalid Request" ? -32600 : -32601, blocked));
+      return;
+    }
     try {
       const rpc = await forwardMcpMessage(msg);
       if (!reply) return;
